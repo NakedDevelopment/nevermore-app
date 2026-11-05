@@ -112,6 +112,7 @@ export function SignIn() {
                 autoCorrect={false}
                 textContentType="username"
                 autoComplete="email"
+                testID="signin-email-input"
               />
 
               <PasswordInput
@@ -125,6 +126,7 @@ export function SignIn() {
                 autoCorrect={false}
                 textContentType="password"
                 autoComplete="password"
+                testID="signin-password-input"
               />
 
               <View style={styles.optionsContainer}>
@@ -158,6 +160,7 @@ export function SignIn() {
                 variant="primary"
                 size="medium"
                 disabled={isLoading}
+                testID="signin-submit-button"
               />
             </View>
           </KeyboardAvoidingView>

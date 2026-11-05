@@ -36,6 +36,11 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
+# Appium / WebdriverIO
+e2e/apps/
+wdio-logs/
+appium.log
+
 app-example
 
 # native

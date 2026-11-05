@@ -16,7 +16,13 @@ TypeScript checking:
 npx tsc --noEmit    # Type-check without building
 ```
 
-No test or lint scripts are configured.
+No lint script is configured.
+
+E2E testing (Appium + WebdriverIO, against a real dev-client build — see `E2E_TESTING.md` for setup):
+```bash
+npm run e2e:android
+npm run e2e:ios
+```
 
 ## Architecture
 
