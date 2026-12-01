@@ -8,6 +8,11 @@ declare module '*.jpg' {
   export default value;
 }
 
+declare module '*.mp4' {
+  const value: number;
+  export default value;
+}
+
 // User types
 export interface User {
   id: string;

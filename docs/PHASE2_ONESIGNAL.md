@@ -20,11 +20,19 @@ Create one OneSignal app with both **iOS** (`com.nevermore.app`) and **Android**
 
 ## Android small icon
 
-`app.json` references `./src/assets/notification_icon_android.png` (raven). Play Store builds expect a **white silhouette on transparent** asset—replace with production art if OEMs tint poorly.
+Louis Murray delivered the raven silhouette on 1 Dec 2026 (white on a transparent 1080×1920 canvas). The committed file is that silhouette trimmed, centered, and rasterized to **96×96** with a 4px inset:
+
+`app.json` still points both `onesignal-expo-plugin` `smallIcons` and `expo-notifications` `icon` at `./src/assets/notification_icon_android.png`.
+
+Both plugins scale that source into the notification densities (24 / 36 / 48 / 72 / 96). The bitmap is white-only on transparency so Android can tint it with `#8B5CF6`.
 
 ## Raven loop video
 
-`RavenLoopAnimation` uses an animated `raven.png` placeholder until Louis ships the 6s seamless loop video from Final Cut.
+Louis’s 6-second seamless loop is `src/assets/raven-push-loop.mp4` (1080×1920, 30 fps, H.264, no audio, 3,414,397 bytes). It was not recompressed.
+
+`NotificationOptIn` plays it with `expo-video` as a muted, full-screen cover background (`audioMixingMode: 'mixWithOthers'`, volume 0, so it does not request audio focus or pause other music). Android and web use the player’s native gapless loop. iOS swaps to a second player already showing the first frame, because expo-video’s iOS loop seeks to zero and can flash.
+
+If the file fails to load, the gradient background and `RavenLoopAnimation` placeholder stay in place and the buttons keep working. A 62% black scrim sits behind the copy while the video is showing so the title remains readable over the moon.
 
 ## Operations
 

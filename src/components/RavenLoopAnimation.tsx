@@ -12,7 +12,7 @@ import Animated, {
 const LOOP_MS = 6000;
 
 /**
- * Placeholder raven loop until the client video asset ships (6s seamless loop spec).
+ * Static raven fallback used when the opt-in loop video cannot play.
  */
 export function RavenLoopAnimation() {
   const translateY = useSharedValue(0);

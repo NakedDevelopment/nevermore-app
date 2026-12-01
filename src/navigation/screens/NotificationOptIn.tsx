@@ -5,6 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import { Canvas, Image as SkiaImage, useImage } from '@shopify/react-native-skia';
 import { Button } from '../../components/Button';
 import { RavenLoopAnimation } from '../../components/RavenLoopAnimation';
+import { RavenLoopVideo, RavenLoopVideoBoundary } from '../../components/RavenLoopVideo';
 import { ScreenNames } from '../../constants/ScreenNames';
 import { useOnboardingStore } from '../../store/onboardingStore';
 import { usePushNotificationStore } from '../../store/pushNotificationStore';
@@ -20,6 +21,10 @@ export function NotificationOptIn() {
   const { completeOnboarding } = useOnboardingStore();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const handleVideoError = useCallback(() => setVideoFailed(true), []);
+  const handleVideoReady = useCallback(() => setVideoReady(true), []);
 
   const finishToHome = useCallback(() => {
     completeOnboarding();
@@ -69,9 +74,16 @@ export function NotificationOptIn() {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#000000" />
-      <Canvas style={styles.canvas}>
-        <SkiaImage image={bg} x={0} y={0} width={width} height={height} fit="cover" />
-      </Canvas>
+      {videoReady && !videoFailed ? null : (
+        <Canvas style={styles.canvas}>
+          <SkiaImage image={bg} x={0} y={0} width={width} height={height} fit="cover" />
+        </Canvas>
+      )}
+      {videoFailed ? null : (
+        <RavenLoopVideoBoundary onError={handleVideoError}>
+          <RavenLoopVideo onError={handleVideoError} onReady={handleVideoReady} />
+        </RavenLoopVideoBoundary>
+      )}
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.header}>
           <View style={styles.headerSpacer} />
@@ -80,13 +92,15 @@ export function NotificationOptIn() {
         </View>
 
         <View style={styles.content}>
-          <RavenLoopAnimation />
-          <Text style={styles.title}>STAY CONNECTED</Text>
-          <Text style={styles.description}>
-            One short message a day from Nevermore, delivered at the same local time. Forty messages, in
-            order—then they stop. Tap to open the app any time.
-          </Text>
-          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          {videoFailed ? <RavenLoopAnimation /> : null}
+          <View style={videoFailed ? undefined : styles.copyScrim}>
+            <Text style={styles.title}>STAY CONNECTED</Text>
+            <Text style={styles.description}>
+              One short message a day from Nevermore, delivered at the same local time. Forty messages, in
+              order—then they stop. Tap to open the app any time.
+            </Text>
+            {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          </View>
         </View>
 
         <View style={styles.buttonContainer}>
@@ -141,6 +155,14 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: 20,
     justifyContent: 'center',
+  },
+  // The moon in the loop sits under the centered copy and drops white text to
+  // about 2.6:1. A 62% black scrim brings that worst case above 5:1.
+  copyScrim: {
+    backgroundColor: 'rgba(0, 0, 0, 0.62)',
+    borderRadius: 12,
+    paddingVertical: 18,
+    paddingHorizontal: 12,
   },
   title: {
     fontSize: 24,
