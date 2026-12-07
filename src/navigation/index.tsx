@@ -5,6 +5,7 @@ import { createDrawerNavigator } from '@react-navigation/drawer';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Linking } from 'react-native';
 import { useAuthStore } from '../store/authStore';
+import { requestMetaAdvertiserTracking } from '../services/meta.service';
 import { useOnboardingStore } from '../store/onboardingStore';
 import { ScreenNames } from '../constants/ScreenNames';
 import { DEEP_LINK_PREFIXES } from '../constants/deepLinks';
@@ -566,6 +567,11 @@ export function Navigation(props?: any) {
       completeOnboarding();
     }
   }, [isAuthenticated, initialRouteName, isOnboardingComplete, currentOnboardingStep, completeOnboarding]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !isOnboardingComplete) return;
+    void requestMetaAdvertiserTracking();
+  }, [isAuthenticated, isOnboardingComplete]);
 
   useEffect(() => {
     if (!isAuthenticated || !isOnboardingComplete) return;

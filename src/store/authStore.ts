@@ -75,6 +75,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ isLoading: true, error: null });
     try {
       const user = await authService.signUp({ email, password, name, nickname, type });
+      void import('../services/meta.service').then(({ logCompleteRegistration }) => logCompleteRegistration());
       // Set onboarding step immediately when user signs up
       // This ensures new users start onboarding
       useOnboardingStore.getState().setCurrentStep(ScreenNames.PERMISSION);

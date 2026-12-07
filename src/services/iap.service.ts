@@ -82,6 +82,19 @@ function isInvalidProductionRevenueCatKey(apiKey: string): boolean {
   return !__DEV__ && apiKey.startsWith('test_');
 }
 
+function logMetaPurchase(customerInfo: CustomerInfo, product?: PurchasesStoreProduct) {
+  const entitlement = getActiveEntitlement(customerInfo);
+  const productId = product?.identifier ?? entitlement?.productIdentifier;
+  void import('./meta.service').then(({ logMetaSubscriptionEvent }) => {
+    logMetaSubscriptionEvent({
+      periodType: entitlement?.periodType,
+      price: product?.price,
+      currency: product?.currencyCode,
+      productId,
+    });
+  });
+}
+
 function getActiveEntitlement(customerInfo: CustomerInfo | null | undefined) {
   if (!customerInfo) return null;
   const [firstActive] = Object.values(customerInfo.entitlements.active);
@@ -346,6 +359,9 @@ export const iapService = {
       const result = await Purchases.purchasePackage(pkg);
       const active = hasActiveEntitlement(result.customerInfo);
       updateSubscription?.(active);
+      if (active) {
+        logMetaPurchase(result.customerInfo, pkg.product);
+      }
       return active;
     } catch (err: any) {
       if (err?.userCancelled || err?.code === Purchases.PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR) {
@@ -395,6 +411,10 @@ export const iapService = {
     const customerInfo = await getCustomerInfo();
     const active = hasActiveEntitlement(customerInfo);
     updateSubscription?.(active);
+
+    if (result === PAYWALL_RESULT.PURCHASED && active && customerInfo) {
+      logMetaPurchase(customerInfo);
+    }
 
     if (result === PAYWALL_RESULT.ERROR) {
       throw new Error('Unable to complete the RevenueCat paywall flow.');
