@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { registerRootComponent } from 'expo';
 
 async function start() {
+  void import('./src/services/meta.service').then(({ initMetaSdk }) => initMetaSdk());
   if (Platform.OS === 'web') {
     const { LoadSkiaWeb } = await import('@shopify/react-native-skia/lib/module/web');
     await LoadSkiaWeb({

@@ -24,4 +24,6 @@ declare module '@env' {
   export const REVENUECAT_API_KEY_IOS: string;
   export const REVENUECAT_API_KEY_ANDROID: string;
   export const ONESIGNAL_APP_ID: string;
+  export const EXPO_PUBLIC_META_APP_ID: string;
+  export const EXPO_PUBLIC_META_CLIENT_TOKEN: string;
 }
