@@ -10,8 +10,12 @@ import { ScreenNames } from '../../constants/ScreenNames';
 import { useOnboardingStore } from '../../store/onboardingStore';
 import { usePushNotificationStore } from '../../store/pushNotificationStore';
 import { requestPushPermission, setDailyPushTags } from '../../services/onesignal.service';
-import { syncDailyPushScheduleFromState } from '../../services/dailyPushScheduler.service';
+import {
+  cancelScheduledDailyPushes,
+  syncDailyPushScheduleFromState,
+} from '../../services/dailyPushScheduler.service';
 import { DAILY_PUSH_DELIVERY_TIME } from '../../utils/dailyPushSchedule';
+import { finishNotificationPrompt } from '../../utils/notificationOptInFlow';
 
 export function NotificationOptIn() {
   const navigation = useNavigation<any>();
@@ -20,7 +24,6 @@ export function NotificationOptIn() {
   const bg = useImage(require('../../assets/gradient.png'));
   const { completeOnboarding } = useOnboardingStore();
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [videoFailed, setVideoFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const handleVideoError = useCallback(() => setVideoFailed(true), []);
@@ -34,41 +37,51 @@ export function NotificationOptIn() {
     });
   }, [completeOnboarding, navigation]);
 
+  const markPromptFinished = (enabled: boolean) => {
+    const optedInAt = new Date();
+    usePushNotificationStore.getState().setOptInScreenCompleted(true);
+    usePushNotificationStore.getState().recordOptIn(
+      optedInAt.toISOString(),
+      DAILY_PUSH_DELIVERY_TIME.hour,
+      DAILY_PUSH_DELIVERY_TIME.minute
+    );
+    usePushNotificationStore.getState().setNotificationsEnabled(enabled);
+    setDailyPushTags(1, enabled);
+  };
+
   const handleEnableNotifications = async () => {
     setIsLoading(true);
-    setError(null);
     try {
-      const granted = await requestPushPermission();
-      const optedInAt = new Date();
-
-      usePushNotificationStore.getState().setOptInScreenCompleted(true);
-      usePushNotificationStore.getState().recordOptIn(
-        optedInAt.toISOString(),
-        DAILY_PUSH_DELIVERY_TIME.hour,
-        DAILY_PUSH_DELIVERY_TIME.minute
-      );
-      usePushNotificationStore.getState().setNotificationsEnabled(granted);
-
-      if (granted) {
-        setDailyPushTags(1, true);
-        await syncDailyPushScheduleFromState();
-      } else {
-        setDailyPushTags(1, false);
-      }
-
-      finishToHome();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to enable notifications.');
+      await finishNotificationPrompt({
+        requestPermission: requestPushPermission,
+        onAllowed: async () => {
+          markPromptFinished(true);
+          await syncDailyPushScheduleFromState();
+        },
+        onDeclined: async () => {
+          markPromptFinished(false);
+          await cancelScheduledDailyPushes();
+        },
+      });
     } finally {
       setIsLoading(false);
+      finishToHome();
     }
   };
 
   const handleNotNow = async () => {
-    usePushNotificationStore.getState().setOptInScreenCompleted(true);
-    usePushNotificationStore.getState().setNotificationsEnabled(false);
-    setDailyPushTags(1, false);
-    finishToHome();
+    setIsLoading(true);
+    try {
+      usePushNotificationStore.getState().setOptInScreenCompleted(true);
+      usePushNotificationStore.getState().setNotificationsEnabled(false);
+      setDailyPushTags(1, false);
+      await cancelScheduledDailyPushes();
+    } catch {
+      // Not now still leaves. Nothing new is scheduled.
+    } finally {
+      setIsLoading(false);
+      finishToHome();
+    }
   };
 
   return (
@@ -99,7 +112,6 @@ export function NotificationOptIn() {
               One short message a day from Nevermore, delivered at the same local time. Forty messages, in
               order—then they stop. Tap to open the app any time.
             </Text>
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
           </View>
         </View>
 
@@ -177,13 +189,6 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     fontFamily: 'Roboto_400Regular',
     textAlign: 'center',
-  },
-  errorText: {
-    marginTop: 12,
-    fontSize: 14,
-    color: '#ff6b6b',
-    textAlign: 'center',
-    fontFamily: 'Roboto_400Regular',
   },
   buttonContainer: {
     paddingHorizontal: 20,
