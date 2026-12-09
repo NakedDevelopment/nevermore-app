@@ -1,6 +1,5 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
-import { getStateFromPath } from '@react-navigation/core';
+import { NavigationContainer, getStateFromPath, useNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import React, { useEffect, useMemo, useRef } from 'react';
