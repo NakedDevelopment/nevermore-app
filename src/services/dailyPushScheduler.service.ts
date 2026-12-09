@@ -46,6 +46,13 @@ async function cancelScheduledDailyPushesUnlocked(): Promise<void> {
   await Promise.all(
     scheduledNotificationIds.map((id) => Notifications.cancelScheduledNotificationAsync(id).catch(() => {}))
   );
+  // Stored ids can be missing if sign-out runs before persist rehydrates.
+  // Nothing else in the app schedules local notifications, so clear every one.
+  try {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+  } catch {
+    // Per-id cancellation already ran. A platform failure must not abort sign-out or deletion.
+  }
   usePushNotificationStore.getState().setScheduledNotificationIds([]);
 }
 

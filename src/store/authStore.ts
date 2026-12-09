@@ -166,9 +166,10 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       await import('../contexts/AudioPlayerProvider').then(({ stopAllAudioPlayback }) => stopAllAudioPlayback());
       await authService.deleteAccount();
-      await import('../services/iap.service').then(({ iapService }) => iapService.logOut());
-      await cancelScheduledDailyPushes();
-      await logoutOneSignal();
+      // The account is already gone. A store-logout failure must not skip cancellation.
+      await import('../services/iap.service').then(({ iapService }) => iapService.logOut()).catch(() => {});
+      await cancelScheduledDailyPushes().catch(() => {});
+      await logoutOneSignal().catch(() => {});
 
       useBookmarkStore.getState().clearBookmarks();
       useFortyDayStore.getState().clearProgress();
