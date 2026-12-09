@@ -12,8 +12,8 @@ export function hasFullSubscriptionAccess(input: SubscriptionAccessInput): boole
 /**
  * After onboarding, users without a confirmed entitlement, shared access, or admin
  * access should see the RevenueCat paywall gate instead of content.
- * Pass entitlementChecked: false while this session has not heard from RevenueCat,
- * so a stored subscription flag cannot open content.
+ * entitlementChecked must be true before a subscription flag counts. Omitting it
+ * means this session has not checked RevenueCat.
  */
 export function shouldShowPostOnboardingPaywallGate(input: {
   isOnboardingComplete: boolean;
@@ -24,6 +24,6 @@ export function shouldShowPostOnboardingPaywallGate(input: {
 }): boolean {
   if (!input.isOnboardingComplete) return false;
   if (input.isSharedAccessActive || input.isAdminAccessActive) return false;
-  if (input.entitlementChecked === false) return true;
+  if (input.entitlementChecked !== true) return true;
   return !input.isSubscribed;
 }

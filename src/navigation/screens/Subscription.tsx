@@ -43,6 +43,7 @@ export function Subscription() {
   const bg = useImage(require('../../assets/gradient.png'));
   const {
     isSubscribed,
+    entitlementChecked,
     activePlan,
     isLoading,
     error,
@@ -87,6 +88,7 @@ export function Subscription() {
           isSubscribed: hasOwnSubscription,
           isSharedAccessActive: false,
           isAdminAccessActive,
+          entitlementChecked,
         })
       ? ScreenNames.TRIAL_EXPIRED
       : ScreenNames.TRIAL_WELCOME;

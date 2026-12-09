@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   hasFullSubscriptionAccess,
   shouldShowPostOnboardingPaywallGate,
@@ -61,7 +63,7 @@ describe('shouldShowPostOnboardingPaywallGate', () => {
     );
   });
 
-  it('does not show gate during onboarding or when subscribed', () => {
+  it('does not show the post-onboarding gate while onboarding is still in progress', () => {
     assert.equal(
       shouldShowPostOnboardingPaywallGate({
         isOnboardingComplete: false,
@@ -71,12 +73,28 @@ describe('shouldShowPostOnboardingPaywallGate', () => {
       }),
       false
     );
+  });
+
+  it('treats an omitted entitlementChecked as not checked', () => {
     assert.equal(
       shouldShowPostOnboardingPaywallGate({
         isOnboardingComplete: true,
         isSubscribed: true,
         isSharedAccessActive: false,
         isAdminAccessActive: false,
+      }),
+      true
+    );
+  });
+
+  it('does not show gate when subscribed after a confirmed check, or for shared and admin access', () => {
+    assert.equal(
+      shouldShowPostOnboardingPaywallGate({
+        isOnboardingComplete: true,
+        isSubscribed: true,
+        isSharedAccessActive: false,
+        isAdminAccessActive: false,
+        entitlementChecked: true,
       }),
       false
     );
@@ -111,6 +129,22 @@ describe('shouldShowPostOnboardingPaywallGate', () => {
       }),
       true
     );
+  });
+
+  it('passes the live entitlementChecked flag from sign-in and the subscription screen', () => {
+    const root = process.cwd();
+    const signIn = fs.readFileSync(path.join(root, 'src/navigation/screens/SignIn.tsx'), 'utf8');
+    const subscription = fs.readFileSync(path.join(root, 'src/navigation/screens/Subscription.tsx'), 'utf8');
+    const signInCall = signIn.slice(
+      signIn.indexOf('shouldShowPostOnboardingPaywallGate({'),
+      signIn.indexOf('navigateToHome();')
+    );
+    const subscriptionCall = subscription.slice(
+      subscription.indexOf('shouldShowPostOnboardingPaywallGate({'),
+      subscription.indexOf('ScreenNames.TRIAL_WELCOME')
+    );
+    assert.match(signInCall, /entitlementChecked: subscription\.entitlementChecked/);
+    assert.match(subscriptionCall, /entitlementChecked,/);
   });
 
   it('hides the gate once an entitlement is confirmed', () => {

@@ -44,16 +44,17 @@ export function SignIn() {
       },
       {
         onSuccess: () => {
-          const isSubscribed = useSubscriptionStore.getState().isSubscribed;
+          const subscription = useSubscriptionStore.getState();
           const isSharedAccessActive = useSharedAccessStore.getState().isSharedAccessActive;
           const isAdminAccessActive = useAdminAccessStore.getState().isAdminAccessActive;
           const isOnboardingComplete = useOnboardingStore.getState().isOnboardingComplete;
           if (
             shouldShowPostOnboardingPaywallGate({
               isOnboardingComplete,
-              isSubscribed,
+              isSubscribed: subscription.isSubscribed,
               isSharedAccessActive,
               isAdminAccessActive,
+              entitlementChecked: subscription.entitlementChecked,
             })
           ) {
             navigateToTrialExpired();

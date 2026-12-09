@@ -1,5 +1,6 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
+import { getStateFromPath } from '@react-navigation/core';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import React, { useEffect, useMemo, useRef } from 'react';
@@ -46,6 +47,7 @@ import { CustomDrawerContent } from '../components/DrawerMenu';
 import Home from './screens/Home';
 import { useSubscriptionStore } from '../store/subscriptionStore';
 import { shouldShowPostOnboardingPaywallGate } from '../utils/subscriptionAccess';
+import { isContentRoute, resolveContentDeepLink } from '../utils/contentRouteGate';
 import { useSharedAccessStore } from '../store/sharedAccessStore';
 import { useAdminAccessStore } from '../store/adminAccessStore';
 
@@ -535,6 +537,26 @@ export function Navigation(props?: any) {
 
   const initialRouteName = getInitialRouteName();
 
+  const navigationLinking = useMemo(() => {
+    return {
+      ...linking,
+      getStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
+        const decision = resolveContentDeepLink({
+          path,
+          isSubscribed: useSubscriptionStore.getState().isSubscribed,
+          isSharedAccessActive: useSharedAccessStore.getState().isSharedAccessActive,
+          isAdminAccessActive: useAdminAccessStore.getState().isAdminAccessActive,
+          entitlementChecked: useSubscriptionStore.getState().entitlementChecked,
+          isOnboardingComplete: useOnboardingStore.getState().isOnboardingComplete,
+          onboardingStep: useOnboardingStore.getState().currentOnboardingStep,
+          onboardingSteps: ONBOARDING_STACK_ORDER,
+        });
+        if (decision.kind === 'block') return undefined;
+        return getStateFromPath(path, options);
+      },
+    };
+  }, []);
+
   const onboardingResetState = useMemo(() => {
     if (!isAuthenticated || isOnboardingComplete || !currentOnboardingStep) return null;
     const routes = buildOnboardingStackRoutes(currentOnboardingStep);
@@ -588,19 +610,43 @@ export function Navigation(props?: any) {
     const maybeBlockWithoutSubscription = () => {
       if (!isAuthenticated) return;
       if (!navigationRef.isReady()) return;
+
+      const currentRouteName = navigationRef.getCurrentRoute()?.name;
+      const access = {
+        isSubscribed,
+        isSharedAccessActive,
+        isAdminAccessActive,
+        entitlementChecked,
+      };
+
+      // During onboarding, only content routes are pulled back. Trial and opt-in stay put.
+      if (!isOnboardingComplete) {
+        if (!isContentRoute(currentRouteName)) return;
+        const decision = resolveContentDeepLink({
+          path: 'home',
+          ...access,
+          isOnboardingComplete,
+          onboardingStep: currentOnboardingStep,
+          onboardingSteps: ONBOARDING_STACK_ORDER,
+        });
+        if (decision.kind !== 'block' || currentRouteName === decision.route) return;
+        const routes = buildOnboardingStackRoutes(decision.route);
+        navigationRef.reset({
+          index: routes.length - 1,
+          routes,
+        } as any);
+        return;
+      }
+
       if (
         !shouldShowPostOnboardingPaywallGate({
           isOnboardingComplete,
-          isSubscribed,
-          isSharedAccessActive,
-          isAdminAccessActive,
-          entitlementChecked,
+          ...access,
         })
       ) {
         return;
       }
 
-      const currentRouteName = navigationRef.getCurrentRoute()?.name;
       if (currentRouteName === ScreenNames.TRIAL_EXPIRED) return;
 
       navigationRef.reset({
@@ -616,7 +662,7 @@ export function Navigation(props?: any) {
       clearInterval(intervalId);
       unsubscribe();
     };
-  }, [isAuthenticated, isOnboardingComplete, isSubscribed, isSharedAccessActive, isAdminAccessActive, entitlementChecked, navigationRef]);
+  }, [isAuthenticated, isOnboardingComplete, currentOnboardingStep, isSubscribed, isSharedAccessActive, isAdminAccessActive, entitlementChecked, navigationRef]);
 
   // The block above only ever navigates TO TrialExpired, never away from it.
   // A subscriber who lands there from a slow/stale subscription check (or
@@ -652,7 +698,7 @@ export function Navigation(props?: any) {
           } as any);
         }
       }}
-      linking={linking}
+      linking={navigationLinking}
       initialState={(onboardingResetState as any) ?? undefined}
       {...props}
     >
