@@ -1,5 +1,5 @@
-import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, StatusBar, TouchableOpacity, Alert } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, StatusBar, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Button } from '../../components/Button';
@@ -12,12 +12,33 @@ import { useSubscriptionStore } from '../../store/subscriptionStore';
 export function TrialExpired() {
   const navigation = useNavigation<any>();
   const { signOut } = useAuthStore();
-  const { restorePurchases, getRestorePurchaseStatus, isLoading } = useSubscriptionStore();
+  const {
+    restorePurchases,
+    getRestorePurchaseStatus,
+    presentPaywall,
+    isLoading,
+    isSubscribed,
+    entitlementChecked,
+    error,
+  } = useSubscriptionStore();
   const [showSignOutConfirmation, setShowSignOutConfirmation] = useState(false);
+  const didAutoPresent = useRef(false);
 
-  const handleSubscribe = useCallback(() => {
-    navigation.navigate(ScreenNames.SUBSCRIPTION);
-  }, [navigation]);
+  const openRevenueCatPaywall = useCallback(async () => {
+    const success = await presentPaywall();
+    if (!success) return;
+    navigation.reset({
+      index: 0,
+      routes: [{ name: ScreenNames.HOME_TABS }],
+    });
+  }, [navigation, presentPaywall]);
+
+  useEffect(() => {
+    if (!entitlementChecked || isSubscribed) return;
+    if (didAutoPresent.current) return;
+    didAutoPresent.current = true;
+    void openRevenueCatPaywall();
+  }, [entitlementChecked, isSubscribed, openRevenueCatPaywall]);
 
   const handleRestore = useCallback(async () => {
     try {
@@ -63,6 +84,15 @@ export function TrialExpired() {
     }
   }, [navigation, signOut]);
 
+  if (!entitlementChecked || isSubscribed) {
+    return (
+      <View style={styles.container}>
+        <StatusBar barStyle="light-content" backgroundColor="#000000" />
+        <ActivityIndicator color="#8B5CF6" style={styles.loadingIndicator} />
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#000000" />
@@ -72,12 +102,13 @@ export function TrialExpired() {
           <Text style={styles.description}>
             Your 3-day free trial has ended. Subscribe to continue.
           </Text>
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
         </View>
 
         <View style={styles.buttonContainer}>
           <Button
-            title="Subscribe"
-            onPress={handleSubscribe}
+            title={isLoading ? 'Processing...' : 'Subscribe'}
+            onPress={openRevenueCatPaywall}
             variant="primary"
             size="medium"
             disabled={isLoading}
@@ -123,6 +154,10 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
+  loadingIndicator: {
+    flex: 1,
+    alignSelf: 'center',
+  },
   content: {
     flex: 1,
     justifyContent: 'center',
@@ -140,6 +175,13 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#ffffff',
     lineHeight: 24,
+    fontFamily: 'Roboto_400Regular',
+    textAlign: 'center',
+  },
+  errorText: {
+    fontSize: 14,
+    color: '#ff6b6b',
+    marginTop: 16,
     fontFamily: 'Roboto_400Regular',
     textAlign: 'center',
   },

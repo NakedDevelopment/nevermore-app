@@ -3,23 +3,15 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { userProfileService } from '../services/userProfile.service';
 
-/** @deprecated Local 72h trial is no longer used for access; the store manages the 3-day intro trial. */
-const TRIAL_DURATION_MS = 72 * 60 * 60 * 1000;
-
+/**
+ * Records when a store trial was started. This timestamp does not grant access.
+ * Access is an active RevenueCat entitlement, shared access, or admin access.
+ */
 interface TrialState {
   trialStartDate: string | null;
   /** Persists trial start to Appwrite and local store (idempotent). */
   startTrial: (authId: string) => Promise<void>;
   resetTrial: () => void;
-  isTrialActive: () => boolean;
-  isTrialExpired: () => boolean;
-}
-
-function isWithinTrialWindow(trialStartDate: string | null, nowMs: number): boolean {
-  if (!trialStartDate) return false;
-  const startMs = Date.parse(trialStartDate);
-  if (!Number.isFinite(startMs)) return false;
-  return nowMs - startMs < TRIAL_DURATION_MS;
 }
 
 export async function waitForTrialStoreHydration(): Promise<void> {
@@ -32,43 +24,18 @@ export async function waitForTrialStoreHydration(): Promise<void> {
   });
 }
 
-type SyncTrialOptions = {
-  /**
-   * When true (login / session restore): if the profile exists but trial_started_at is null,
-   * persist trial start as now on the server and locally.
-   * Leave false for fresh sign-up so TrialWelcome can still own the first trial start.
-   */
-  backfillTrialIfMissing?: boolean;
-};
-
 /**
- * Loads trial_started_at from the user profile after local persist has rehydrated.
- * With backfillTrialIfMissing, missing server values are set from now (login/session flows).
+ * Mirrors an existing trial_started_at from the user profile.
+ * Does not start a trial and does not grant access.
  */
-export async function syncTrialFromUserProfile(
-  authId: string,
-  options?: SyncTrialOptions
-): Promise<void> {
+export async function syncTrialFromUserProfile(authId: string): Promise<void> {
   await waitForTrialStoreHydration();
-  const backfill = options?.backfillTrialIfMissing ?? false;
   try {
     const profile = await userProfileService.getUserProfileByAuthId(authId);
-    if (!profile?.$id) {
+    if (!profile?.$id || !profile.trial_started_at) {
       return;
     }
-    if (profile.trial_started_at) {
-      useTrialStore.setState({ trialStartDate: profile.trial_started_at });
-      return;
-    }
-    if (!backfill) {
-      return;
-    }
-    const iso = await userProfileService.ensureTrialStarted(authId);
-    if (iso) {
-      useTrialStore.setState({ trialStartDate: iso });
-    } else {
-      useTrialStore.setState({ trialStartDate: new Date().toISOString() });
-    }
+    useTrialStore.setState({ trialStartDate: profile.trial_started_at });
   } catch (e) {
     console.error('syncTrialFromUserProfile error:', e);
   }
@@ -99,16 +66,6 @@ export const useTrialStore = create<TrialState>()(
 
       resetTrial: () => {
         set({ trialStartDate: null });
-      },
-
-      isTrialActive: () => {
-        return isWithinTrialWindow(get().trialStartDate, Date.now());
-      },
-
-      isTrialExpired: () => {
-        const { trialStartDate } = get();
-        if (!trialStartDate) return false;
-        return !isWithinTrialWindow(trialStartDate, Date.now());
       },
     }),
     {

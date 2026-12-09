@@ -420,7 +420,7 @@ export const iapService = {
       throw new Error('Unable to complete the RevenueCat paywall flow.');
     }
 
-    return active || result === PAYWALL_RESULT.NOT_PRESENTED;
+    return active;
   },
 
   async presentCustomerCenter(): Promise<void> {

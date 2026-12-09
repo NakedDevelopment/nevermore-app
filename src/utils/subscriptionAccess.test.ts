@@ -99,4 +99,30 @@ describe('shouldShowPostOnboardingPaywallGate', () => {
       false
     );
   });
+
+  it('blocks content until RevenueCat has confirmed the entitlement', () => {
+    assert.equal(
+      shouldShowPostOnboardingPaywallGate({
+        isOnboardingComplete: true,
+        isSubscribed: true,
+        isSharedAccessActive: false,
+        isAdminAccessActive: false,
+        entitlementChecked: false,
+      }),
+      true
+    );
+  });
+
+  it('hides the gate once an entitlement is confirmed', () => {
+    assert.equal(
+      shouldShowPostOnboardingPaywallGate({
+        isOnboardingComplete: true,
+        isSubscribed: true,
+        isSharedAccessActive: false,
+        isAdminAccessActive: false,
+        entitlementChecked: true,
+      }),
+      false
+    );
+  });
 });
