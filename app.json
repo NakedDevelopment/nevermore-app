@@ -125,7 +125,8 @@
         "onesignal-expo-plugin",
         {
           "mode": "production",
-          "smallIcons": ["./src/assets/notification_icon_android.png"]
+          "smallIcons": ["./src/assets/notification_icon_android.png"],
+          "smallIconAccentColor": "#8B5CF6"
         }
       ],
       [
