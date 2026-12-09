@@ -295,7 +295,7 @@ export function TrialWelcome() {
 
         <View style={styles.buttonContainer}>
           <Button
-            title={isLoading ? 'Processing...' : 'Start my 3 free days'}
+            title={isLoading ? 'Processing...' : 'Start My 3 Free Days'}
             onPress={handleStartTrial}
             variant="primary"
             size="medium"

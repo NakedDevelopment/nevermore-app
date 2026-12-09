@@ -21,6 +21,8 @@ async function syncCurrentUserSubscriptionStatus(isSubscribed: boolean): Promise
 
 interface SubscriptionState {
   isSubscribed: boolean;
+  /** True after RevenueCat has answered this session. Not persisted. */
+  entitlementChecked: boolean;
   activePlan: SubscriptionPlan | null;
   isLoading: boolean;
   error: string | null;
@@ -44,6 +46,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
   persist(
     (set, get) => ({
       isSubscribed: false,
+      entitlementChecked: false,
       activePlan: null,
       isLoading: false,
       error: null,
@@ -63,12 +66,23 @@ export const useSubscriptionStore = create<SubscriptionState>()(
       },
 
       setSubscribed: (value: boolean) => {
-        set({ isSubscribed: value, activePlan: value ? get().activePlan : null, error: null });
+        set({
+          isSubscribed: value,
+          entitlementChecked: true,
+          activePlan: value ? get().activePlan : null,
+          error: null,
+        });
         syncCurrentUserSubscriptionStatus(value);
       },
 
       resetSubscriptionState: () => {
-        set({ isSubscribed: false, activePlan: null, isLoading: false, error: null });
+        set({
+          isSubscribed: false,
+          entitlementChecked: false,
+          activePlan: null,
+          isLoading: false,
+          error: null,
+        });
       },
 
       setLoading: (loading: boolean) => {
@@ -86,7 +100,13 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           const { getCurrentUser } = await import('../services/auth.service');
           const user = await getCurrentUser();
           if (!user) {
-            set({ isSubscribed: false, activePlan: null, isLoading: false, error: null });
+            set({
+              isSubscribed: false,
+              entitlementChecked: true,
+              activePlan: null,
+              isLoading: false,
+              error: null,
+            });
             return;
           }
 
@@ -97,6 +117,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           ]);
           set({
             isSubscribed,
+            entitlementChecked: true,
             activePlan: isSubscribed ? activePlan : null,
             isLoading: false,
             error: null,
@@ -104,7 +125,14 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           syncCurrentUserSubscriptionStatus(isSubscribed);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Failed to check subscription';
-          set({ isLoading: false, error: message });
+          // A failed check must not leave a stored or guessed entitlement in place.
+          set({
+            isSubscribed: false,
+            activePlan: null,
+            isLoading: false,
+            error: message,
+            entitlementChecked: true,
+          });
         }
       },
 
@@ -116,7 +144,13 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           if (success) {
             const { monthly, yearly } = getIAPProductIds();
             const activePlan = productId === yearly ? 'yearly' : productId === monthly ? 'monthly' : null;
-            set({ isSubscribed: true, activePlan, isLoading: false, error: null });
+            set({
+              isSubscribed: true,
+              entitlementChecked: true,
+              activePlan,
+              isLoading: false,
+              error: null,
+            });
             syncCurrentUserSubscriptionStatus(true);
           } else {
             set({ isLoading: false });
@@ -142,7 +176,13 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           const success = await iapService.restorePurchases();
           if (success) {
             const activePlan = await iapService.getActiveSubscriptionPlan();
-            set({ isSubscribed: true, activePlan, isLoading: false, error: null });
+            set({
+              isSubscribed: true,
+              entitlementChecked: true,
+              activePlan,
+              isLoading: false,
+              error: null,
+            });
             syncCurrentUserSubscriptionStatus(true);
           } else {
             set({ isLoading: false });
@@ -163,6 +203,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           const activePlan = success ? await iapService.getActiveSubscriptionPlan() : null;
           set({
             isSubscribed: success,
+            entitlementChecked: true,
             activePlan,
             isLoading: false,
             error: null,
@@ -187,6 +228,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           ]);
           set({
             isSubscribed,
+            entitlementChecked: true,
             activePlan: isSubscribed ? activePlan : null,
             isLoading: false,
             error: null,
@@ -206,7 +248,22 @@ export const useSubscriptionStore = create<SubscriptionState>()(
     {
       name: 'subscription-storage',
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: (state) => ({ isSubscribed: state.isSubscribed, activePlan: state.activePlan }),
+      // Access is never restored from disk. A previous install can persist
+      // isSubscribed: true after the store entitlement has lapsed.
+      partialize: () => ({}),
+      merge: (persisted, current) => {
+        const stored = { ...((persisted ?? {}) as Partial<SubscriptionState>) };
+        delete stored.isSubscribed;
+        delete stored.activePlan;
+        delete stored.entitlementChecked;
+        return {
+          ...current,
+          ...stored,
+          isSubscribed: current.isSubscribed,
+          activePlan: current.activePlan,
+          entitlementChecked: current.entitlementChecked,
+        };
+      },
     }
   )
 );

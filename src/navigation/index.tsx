@@ -465,6 +465,7 @@ export function Navigation(props?: any) {
   const { isAuthenticated } = useAuthStore();
   const { isOnboardingComplete, currentOnboardingStep, completeOnboarding } = useOnboardingStore();
   const isSubscribed = useSubscriptionStore((s) => s.isSubscribed);
+  const entitlementChecked = useSubscriptionStore((s) => s.entitlementChecked);
   const isSharedAccessActive = useSharedAccessStore((s) => s.isSharedAccessActive);
   const isAdminAccessActive = useAdminAccessStore((s) => s.isAdminAccessActive);
   const refreshSharedAccess = useSharedAccessStore((s) => s.refreshSharedAccess);
@@ -515,6 +516,7 @@ export function Navigation(props?: any) {
         isSubscribed,
         isSharedAccessActive,
         isAdminAccessActive,
+        entitlementChecked,
       })
     ) {
       return ScreenNames.TRIAL_EXPIRED;
@@ -585,10 +587,6 @@ export function Navigation(props?: any) {
   useEffect(() => {
     const maybeBlockWithoutSubscription = () => {
       if (!isAuthenticated) return;
-      if (!isOnboardingComplete) return;
-      if (isSubscribed) return;
-      if (isSharedAccessActive) return;
-      if (isAdminAccessActive) return;
       if (!navigationRef.isReady()) return;
       if (
         !shouldShowPostOnboardingPaywallGate({
@@ -596,6 +594,7 @@ export function Navigation(props?: any) {
           isSubscribed,
           isSharedAccessActive,
           isAdminAccessActive,
+          entitlementChecked,
         })
       ) {
         return;
@@ -612,8 +611,12 @@ export function Navigation(props?: any) {
 
     maybeBlockWithoutSubscription();
     const intervalId = setInterval(maybeBlockWithoutSubscription, 60 * 1000);
-    return () => clearInterval(intervalId);
-  }, [isAuthenticated, isOnboardingComplete, isSubscribed, isSharedAccessActive, isAdminAccessActive, navigationRef]);
+    const unsubscribe = navigationRef.addListener('state', maybeBlockWithoutSubscription);
+    return () => {
+      clearInterval(intervalId);
+      unsubscribe();
+    };
+  }, [isAuthenticated, isOnboardingComplete, isSubscribed, isSharedAccessActive, isAdminAccessActive, entitlementChecked, navigationRef]);
 
   // The block above only ever navigates TO TrialExpired, never away from it.
   // A subscriber who lands there from a slow/stale subscription check (or
@@ -622,7 +625,9 @@ export function Navigation(props?: any) {
   // Restore Purchase. Release the hard block automatically once isSubscribed
   // (or shared access) becomes true.
   useEffect(() => {
-    if (!isSubscribed && !isSharedAccessActive && !isAdminAccessActive) return;
+    const hasNonStoreAccess = isSharedAccessActive || isAdminAccessActive;
+    if (!hasNonStoreAccess && !entitlementChecked) return;
+    if (!isSubscribed && !hasNonStoreAccess) return;
     if (!navigationRef.isReady()) return;
 
     const currentRouteName = navigationRef.getCurrentRoute()?.name;
@@ -632,7 +637,7 @@ export function Navigation(props?: any) {
       index: 0,
       routes: [{ name: ScreenNames.HOME_TABS as any }],
     } as any);
-  }, [isSubscribed, isSharedAccessActive, isAdminAccessActive, navigationRef]);
+  }, [isSubscribed, isSharedAccessActive, isAdminAccessActive, entitlementChecked, navigationRef]);
 
   return (
     <NavigationContainer
