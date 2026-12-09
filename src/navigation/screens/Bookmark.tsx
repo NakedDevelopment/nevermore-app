@@ -17,6 +17,9 @@ import { useBookmarkStore } from '../../store/bookmarkStore';
 import { ScreenNames } from '../../constants/ScreenNames';
 import { Image as ExpoImage } from 'expo-image';
 import { ConfirmationModal } from '../../components/ConfirmationModal';
+import { SubscriptionPopup } from '../../components/SubscriptionPopup';
+import { useHasFullAccess } from '../../hooks/useHasFullAccess';
+import { bookmarkPressDestination } from '../../utils/contentRouteGate';
 
 type RootStackParamList = {
   TemptationDetails: {
@@ -42,6 +45,8 @@ export function Bookmark() {
   const [bookmarkToDelete, setBookmarkToDelete] = useState<{ id: string; title: string; role: string; index: number } | null>(null);
   
   const insets = useSafeAreaInsets();
+  const hasFullAccess = useHasFullAccess();
+  const [subscriptionPopupVisible, setSubscriptionPopupVisible] = useState(false);
 
   // Reanimated shared values for entrance animations
   const headerOpacity = useSharedValue(0);
@@ -134,6 +139,11 @@ export function Bookmark() {
     bookmarkScales.value[index] = withTiming(0.98, { duration: 100 }, () => {
       bookmarkScales.value[index] = withTiming(1, { duration: 100 });
     });
+
+    if (bookmarkPressDestination(hasFullAccess) !== 'details') {
+      setSubscriptionPopupVisible(true);
+      return;
+    }
 
     navigation.navigate(ScreenNames.TEMPTATION_DETAILS, {
       contentId: bookmark.id,
@@ -253,6 +263,12 @@ export function Bookmark() {
           />
         )}
       </Animated.View>
+
+      <SubscriptionPopup
+        isVisible={subscriptionPopupVisible}
+        onClose={() => setSubscriptionPopupVisible(false)}
+        onSubscribeSuccess={() => setSubscriptionPopupVisible(false)}
+      />
 
       <ConfirmationModal
         visible={deleteModalVisible}
