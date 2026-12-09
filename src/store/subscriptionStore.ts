@@ -3,8 +3,14 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { RestorePurchaseStatus, SubscriptionPlan, SubscriptionProducts } from '../services/iap.service';
 import { getIAPProductIds } from '../services/iap.service';
+import {
+  subscriptionStatusToPersist,
+  type PersistedSubscriptionStatus,
+} from '../services/subscriptionStatusSync';
 
-async function syncCurrentUserSubscriptionStatus(isSubscribed: boolean): Promise<void> {
+async function persistConfirmedSubscriptionStatus(
+  status: PersistedSubscriptionStatus
+): Promise<void> {
   try {
     const [{ getCurrentUser }, { userProfileService }] = await Promise.all([
       import('../services/auth.service'),
@@ -12,7 +18,7 @@ async function syncCurrentUserSubscriptionStatus(isSubscribed: boolean): Promise
     ]);
     const user = await getCurrentUser();
     if (user) {
-      await userProfileService.syncSubscriptionStatus(user.$id, isSubscribed);
+      await userProfileService.syncSubscriptionStatus(user.$id, status);
     }
   } catch {
     // Subscription access should not be blocked by profile sync failures.
@@ -72,7 +78,8 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           activePlan: value ? get().activePlan : null,
           error: null,
         });
-        syncCurrentUserSubscriptionStatus(value);
+        // RevenueCat customer-info updates are confirmed responses.
+        void persistConfirmedSubscriptionStatus(value ? 'active' : 'inactive');
       },
 
       resetSubscriptionState: () => {
@@ -110,22 +117,38 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             return;
           }
 
-          await iapService.identifyUser(user.$id, user.email, user.name);
-          const [isSubscribed, activePlan] = await Promise.all([
-            iapService.checkSubscription(),
-            iapService.getActiveSubscriptionPlan(),
-          ]);
+          const identified = await iapService.identifyUser(user.$id, user.email, user.name);
+          const probe = identified
+            ? iapService.confirmedEntitlementProbe(identified)
+            : await iapService.probeCurrentEntitlement();
+          const status = subscriptionStatusToPersist(probe);
+          if (probe.kind !== 'confirmed' || status === null) {
+            // Unreachable RevenueCat must not be written as inactive.
+            // Local store entitlement still fails closed for this session.
+            set({
+              isSubscribed: false,
+              activePlan: null,
+              isLoading: false,
+              error: null,
+              entitlementChecked: true,
+            });
+            return;
+          }
+          const activePlan = status === 'active'
+            ? await iapService.getActiveSubscriptionPlan()
+            : null;
           set({
-            isSubscribed,
+            isSubscribed: status === 'active',
             entitlementChecked: true,
-            activePlan: isSubscribed ? activePlan : null,
+            activePlan,
             isLoading: false,
             error: null,
           });
-          syncCurrentUserSubscriptionStatus(isSubscribed);
+          await persistConfirmedSubscriptionStatus(status);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Failed to check subscription';
-          // A failed check must not leave a stored or guessed entitlement in place.
+          // A failed check must not leave a stored or guessed entitlement in place,
+          // and must not overwrite the profile subscription_status.
           set({
             isSubscribed: false,
             activePlan: null,
@@ -151,7 +174,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
               isLoading: false,
               error: null,
             });
-            syncCurrentUserSubscriptionStatus(true);
+            void persistConfirmedSubscriptionStatus('active');
           } else {
             set({ isLoading: false });
           }
@@ -183,7 +206,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
               isLoading: false,
               error: null,
             });
-            syncCurrentUserSubscriptionStatus(true);
+            void persistConfirmedSubscriptionStatus('active');
           } else {
             set({ isLoading: false });
           }
@@ -208,7 +231,9 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             isLoading: false,
             error: null,
           });
-          syncCurrentUserSubscriptionStatus(success);
+          // presentPaywall returns false only after a confirmed customer record
+          // with no active entitlement. Unreachable checks throw instead.
+          void persistConfirmedSubscriptionStatus(success ? 'active' : 'inactive');
           return success;
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Unable to present paywall';
@@ -222,18 +247,23 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         set({ isLoading: true, error: null });
         try {
           await iapService.presentCustomerCenter();
-          const [isSubscribed, activePlan] = await Promise.all([
-            iapService.checkSubscription(),
-            iapService.getActiveSubscriptionPlan(),
-          ]);
+          const probe = await iapService.probeCurrentEntitlement();
+          const status = subscriptionStatusToPersist(probe);
+          if (probe.kind !== 'confirmed' || status === null) {
+            set({ isLoading: false });
+            return;
+          }
+          const activePlan = status === 'active'
+            ? await iapService.getActiveSubscriptionPlan()
+            : null;
           set({
-            isSubscribed,
+            isSubscribed: status === 'active',
             entitlementChecked: true,
-            activePlan: isSubscribed ? activePlan : null,
+            activePlan,
             isLoading: false,
             error: null,
           });
-          syncCurrentUserSubscriptionStatus(isSubscribed);
+          await persistConfirmedSubscriptionStatus(status);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Unable to open subscription center';
           set({ isLoading: false, error: message });

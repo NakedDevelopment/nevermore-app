@@ -142,7 +142,14 @@ class UserProfileService {
     }
   }
 
-  async syncSubscriptionStatus(auth_id: string, isSubscribed: boolean): Promise<void> {
+  /**
+   * Writes a confirmed RevenueCat result. Callers must not pass a status
+   * guessed from a failed, timed-out, or unconfigured check.
+   */
+  async syncSubscriptionStatus(
+    auth_id: string,
+    status: 'active' | 'inactive'
+  ): Promise<void> {
     try {
       this.validateConfig();
 
@@ -152,7 +159,7 @@ class UserProfileService {
       }
 
       await this.updateUserProfile(profile.$id, {
-        subscription_status: isSubscribed ? 'active' : 'inactive',
+        subscription_status: status,
         subscription_updated_at: new Date().toISOString(),
       });
     } catch (error) {
