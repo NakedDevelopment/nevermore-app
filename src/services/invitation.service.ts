@@ -5,6 +5,10 @@ import { APPWRITE_DATABASE_ID, APPWRITE_INVITATIONS_COLLECTION_ID } from '@env';
 import { isUnauthorizedError } from './errorHandler';
 import { showAppwriteError } from './notifications';
 import { userProfileService } from './userProfile.service';
+import {
+  sharedAccessStatusAfterLookupFailure,
+  storedSubscriptionBlocksSharedAccess,
+} from './subscriptionStatusSync';
 import { Platform } from 'react-native';
 import { buildInviteLink } from '../constants/deepLinks';
 
@@ -75,6 +79,11 @@ export interface AcceptInvitationParams {
   secret: string;
   token: string;
 }
+
+export type SharedAccessResolution =
+  | { status: 'active'; invitation: Invitation }
+  | { status: 'none' }
+  | { status: 'unavailable' };
 
 class InvitationService {
   isActiveInvite(status: Invitation['status']): boolean {
@@ -476,41 +485,78 @@ class InvitationService {
   }
 
   async getActiveSharedInvitationForCurrentUser(): Promise<Invitation | null> {
-    try {
-      this.validateConfig();
-
-      const currentUser = await getCurrentUser();
-      if (!currentUser) {
-        return null;
-      }
-
-      if (currentUser.$id) {
-        const byInviteeId = await this.findAcceptedInvitation([
-          Query.equal('inviteeId', currentUser.$id),
-          Query.equal('status', 'accepted'),
-        ]);
-        if (byInviteeId && await this.inviterCanShareAccess(byInviteeId)) {
-          return byInviteeId;
-        }
-      }
-
-      if (currentUser.email) {
-        const byEmail = await this.findAcceptedInvitation([
-          Query.equal('email', currentUser.email),
-          Query.equal('status', 'accepted'),
-        ]);
-        if (byEmail && await this.inviterCanShareAccess(byEmail)) {
-          return byEmail;
-        }
-      }
-
-      return null;
-    } catch {
-      return null;
-    }
+    // Null covers both "no invite" and "lookup failed". Shared-access refresh
+    // uses resolveSharedAccessForCurrentUser so a failure does not revoke.
+    const resolved = await this.resolveSharedAccessForCurrentUser();
+    return resolved.status === 'active' ? resolved.invitation : null;
   }
 
-  private async findAcceptedInvitation(queries: string[]): Promise<Invitation | null> {
+  /**
+   * active: invitee still has a sharer with a non-inactive subscription.
+   * none: the lookup finished and there is nothing to share (including a
+   * confirmed inactive inviter).
+   * unavailable: the lookup could not finish; callers must not revoke.
+   */
+  async resolveSharedAccessForCurrentUser(): Promise<SharedAccessResolution> {
+    try {
+      this.validateConfig();
+    } catch {
+      return { status: 'unavailable' };
+    }
+
+    let currentUser: Models.User<Models.Preferences>;
+    try {
+      currentUser = await account.get();
+    } catch (error) {
+      if (isUnauthorizedError(error)) {
+        return { status: 'none' };
+      }
+      return { status: 'unavailable' };
+    }
+
+    let sawConfirmedBlock = false;
+
+    const step = async (queries: string[]): Promise<SharedAccessResolution | 'continue'> => {
+      const found = await this.findAcceptedInvitationResult(queries);
+      if (found.status === 'unavailable') {
+        // A later query failing must not undo an inviter we already confirmed
+        // as inactive. A failure before any confirmed row stays unavailable.
+        return { status: sharedAccessStatusAfterLookupFailure(sawConfirmedBlock) };
+      }
+      if (found.status === 'missing') return 'continue';
+      if (await this.inviterCanShareAccess(found.invitation)) {
+        return { status: 'active', invitation: found.invitation };
+      }
+      sawConfirmedBlock = true;
+      return 'continue';
+    };
+
+    if (currentUser.$id) {
+      const byInviteeId = await step([
+        Query.equal('inviteeId', currentUser.$id),
+        Query.equal('status', 'accepted'),
+      ]);
+      if (byInviteeId !== 'continue') return byInviteeId;
+    }
+
+    if (currentUser.email) {
+      const byEmail = await step([
+        Query.equal('email', currentUser.email),
+        Query.equal('status', 'accepted'),
+      ]);
+      if (byEmail !== 'continue') return byEmail;
+    }
+
+    return { status: 'none' };
+  }
+
+  private async findAcceptedInvitationResult(
+    queries: string[]
+  ): Promise<
+    | { status: 'found'; invitation: Invitation }
+    | { status: 'missing' }
+    | { status: 'unavailable' }
+  > {
     try {
       const response = await tablesDB.listRows({
         databaseId: APPWRITE_DATABASE_ID,
@@ -519,13 +565,15 @@ class InvitationService {
       });
 
       if (response.rows.length === 0) {
-        return null;
+        return { status: 'missing' };
       }
 
       const invitation = response.rows[0] as unknown as Invitation;
-      return this.isSharedAccessInvite(invitation.status) ? invitation : null;
+      return this.isSharedAccessInvite(invitation.status)
+        ? { status: 'found', invitation }
+        : { status: 'missing' };
     } catch {
-      return null;
+      return { status: 'unavailable' };
     }
   }
 
@@ -536,7 +584,7 @@ class InvitationService {
         return true;
       }
 
-      if (inviterProfile.subscription_status === 'inactive') {
+      if (storedSubscriptionBlocksSharedAccess(inviterProfile.subscription_status)) {
         return false;
       }
 

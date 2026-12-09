@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { invitationService, Invitation } from '../services/invitation.service';
 import { userProfileService } from '../services/userProfile.service';
+import { sharedAccessActiveAfterRefresh } from '../services/subscriptionStatusSync';
 
 type SharedAccessStatus = 'none' | 'active' | 'revoked' | 'upgraded';
 
@@ -23,10 +24,18 @@ export const useSharedAccessStore = create<SharedAccessState>((set, get) => ({
   isLoading: false,
 
   refreshSharedAccess: async () => {
+    const wasActive = get().isSharedAccessActive;
     set({ isLoading: true });
     try {
-      const invitation = await invitationService.getActiveSharedInvitationForCurrentUser();
-      if (invitation) {
+      const lookup = await invitationService.resolveSharedAccessForCurrentUser();
+      const isSharedAccessActive = sharedAccessActiveAfterRefresh(wasActive, lookup.status);
+      if (lookup.status === 'unavailable') {
+        set({ isLoading: false, isSharedAccessActive });
+        return;
+      }
+
+      if (lookup.status === 'active') {
+        const invitation = lookup.invitation;
         const inviterProfile = await userProfileService.getUserProfileByAuthId(invitation.inviterId);
         const inviterName = inviterProfile?.nickname?.trim()
           || inviterProfile?.full_name?.trim()
@@ -51,11 +60,8 @@ export const useSharedAccessStore = create<SharedAccessState>((set, get) => ({
       });
     } catch {
       set({
-        isSharedAccessActive: false,
-        status: 'none',
-        invitation: null,
-        inviterName: null,
         isLoading: false,
+        isSharedAccessActive: sharedAccessActiveAfterRefresh(get().isSharedAccessActive, 'unavailable'),
       });
     }
   },

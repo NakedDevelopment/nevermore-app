@@ -15,6 +15,7 @@ import Purchases, {
 } from 'react-native-purchases';
 import RevenueCatUI, { PAYWALL_RESULT } from 'react-native-purchases-ui';
 import appwriteConfig from './appwrite.config';
+import { probeEntitlement, type EntitlementProbe } from './subscriptionStatusSync';
 
 export type SubscriptionProduct = {
   productId: string;
@@ -270,12 +271,15 @@ export const iapService = {
       if (displayName) {
         await Purchases.setDisplayName(displayName).catch(() => {});
       }
-      updateSubscription?.(hasActiveEntitlement(result.customerInfo));
       return result.customerInfo;
     } catch (err) {
       console.warn('[RevenueCat] logIn error:', err);
-      return getCustomerInfo();
+      return null;
     }
+  },
+
+  confirmedEntitlementProbe(customerInfo: CustomerInfo): EntitlementProbe {
+    return { kind: 'confirmed', hasActiveEntitlement: hasActiveEntitlement(customerInfo) };
   },
 
   async logOut(): Promise<void> {
@@ -309,9 +313,24 @@ export const iapService = {
     };
   },
 
+  /**
+   * Confirmed customer record, or unconfigured / failed / timed out.
+   * Profile writes must use this. A boolean false from checkSubscription
+   * also means "unreachable", so it must not be stored as inactive.
+   */
+  async probeCurrentEntitlement(): Promise<EntitlementProbe> {
+    return probeEntitlement({
+      ensureConfigured,
+      fetchCustomerInfo: async () => {
+        const info = await Purchases.getCustomerInfo();
+        return { hasActiveEntitlement: hasActiveEntitlement(info) };
+      },
+    });
+  },
+
   async checkSubscription(): Promise<boolean> {
-    const customerInfo = await getCustomerInfo();
-    return hasActiveEntitlement(customerInfo);
+    const probe = await this.probeCurrentEntitlement();
+    return probe.kind === 'confirmed' && probe.hasActiveEntitlement;
   },
 
   async getCustomerInfo(): Promise<CustomerInfo | null> {
@@ -408,16 +427,22 @@ export const iapService = {
       displayCloseButton: true,
     });
 
+    if (result === PAYWALL_RESULT.ERROR) {
+      throw new Error('Unable to complete the RevenueCat paywall flow.');
+    }
+
     const customerInfo = await getCustomerInfo();
+    // A missing record is an unreachable check, not a confirmed expiry.
+    // Returning false would be persisted as subscription_status inactive.
+    if (!customerInfo) {
+      throw new Error('RevenueCat is unreachable.');
+    }
+
     const active = hasActiveEntitlement(customerInfo);
     updateSubscription?.(active);
 
-    if (result === PAYWALL_RESULT.PURCHASED && active && customerInfo) {
+    if (result === PAYWALL_RESULT.PURCHASED && active) {
       logMetaPurchase(customerInfo);
-    }
-
-    if (result === PAYWALL_RESULT.ERROR) {
-      throw new Error('Unable to complete the RevenueCat paywall flow.');
     }
 
     return active;
