@@ -17,6 +17,7 @@ This has to run server-side rather than from the client. `access_code_redemption
 - `APPWRITE_DATABASE_ID` — the Nevermore database id.
 - `APPWRITE_ACCESS_CODES_COLLECTION_ID` — optional, defaults to `access_codes`.
 - `APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID` — optional, defaults to `access_code_redemptions`.
+- `GRANT_PEPPER` — required signing secret. Set it only as a function environment variable. Never commit it. If it is unset, redeem and check return 500 and grant no access.
 
 No API key variable is needed — see the scopes note above. `APPWRITE_FUNCTION_API_ENDPOINT` and `APPWRITE_FUNCTION_PROJECT_ID` are provided automatically by Appwrite at runtime.
 

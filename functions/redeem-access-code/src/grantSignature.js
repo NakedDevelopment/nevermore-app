@@ -1,12 +1,24 @@
 const crypto = require('crypto');
 
-// Server-only pepper. It is not read from the client env and must not be
-// copied into src/. A signed-in user who can insert redemption rows cannot
-// produce a matching HMAC without this value, which ships only inside the
-// deployed function.
-const GRANT_SIGNING_KEY = 'nevermore.redeem-access-code.grant.v1';
+// GRANT_PEPPER is a function environment variable only. Never commit a value.
+// If it is unset, signing and verification fail closed.
+function grantPepper() {
+  const pepper = process.env.GRANT_PEPPER;
+  if (typeof pepper !== 'string' || pepper.length === 0) {
+    return null;
+  }
+  return pepper;
+}
+
+function isGrantPepperSet() {
+  return grantPepper() !== null;
+}
 
 function signGrant(fields) {
+  const pepper = grantPepper();
+  if (!pepper) {
+    return null;
+  }
   const payload = [
     fields.userId,
     fields.codeId,
@@ -14,12 +26,16 @@ function signGrant(fields) {
     fields.accessExpiresAt || '',
     fields.status,
   ].join('\n');
-  return crypto.createHmac('sha256', GRANT_SIGNING_KEY).update(payload).digest('hex');
+  return crypto.createHmac('sha256', pepper).update(payload).digest('hex');
 }
 
-/** Value stored in access_code_redemptions.code. Fixed length (67). */
+/** Value stored in access_code_redemptions.code, or null when GRANT_PEPPER is unset. */
 function signedCodeValue(fields) {
-  return `v1.${signGrant(fields)}`;
+  const mac = signGrant(fields);
+  if (!mac) {
+    return null;
+  }
+  return `v1.${mac}`;
 }
 
 function macEquals(left, right) {
@@ -48,7 +64,7 @@ function verifyRedemptionRow(row, userId, nowMs) {
     accessExpiresAt: row.accessExpiresAt,
     status: row.status,
   });
-  if (!macEquals(mac, expected)) {
+  if (!expected || !macEquals(mac, expected)) {
     return null;
   }
   if (row.accessExpiresAt && new Date(row.accessExpiresAt).getTime() <= nowMs) {
@@ -69,6 +85,7 @@ function hasSignaturePrefix(row) {
 }
 
 module.exports = {
+  isGrantPepperSet,
   signedCodeValue,
   verifyRedemptionRow,
   hasSignaturePrefix,

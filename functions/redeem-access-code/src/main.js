@@ -1,5 +1,5 @@
 const { Client, Account, TablesDB, Query, ID, Permission, Role } = require('node-appwrite');
-const { signedCodeValue, verifyRedemptionRow, hasSignaturePrefix } = require('./grantSignature');
+const { signedCodeValue, verifyRedemptionRow, hasSignaturePrefix, isGrantPepperSet } = require('./grantSignature');
 
 // Redeems an administrator-issued access code (pilot/research/bulk/promo —
 // see admin/src/lib/accessCodes.ts) for the calling user.
@@ -35,6 +35,14 @@ module.exports = async ({ req, res, error }) => {
   const { code, jwt } = payload;
   if (!jwt || (action === 'redeem' && !code)) {
     return res.json({ success: false, reason: 'invalid_request', message: 'code and jwt are required' }, 400);
+  }
+
+  if (!isGrantPepperSet()) {
+    error('GRANT_PEPPER is not set');
+    return res.json(
+      { success: false, serverConfirmed: false, active: false, reason: 'server_error', message: 'Function is not configured' },
+      500
+    );
   }
 
   const endpoint = process.env.APPWRITE_FUNCTION_API_ENDPOINT;

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+// Stand-in for the function env var. Not a production secret.
+process.env.GRANT_PEPPER = 'unit-test-only';
 const { signedCodeValue, verifyRedemptionRow, hasSignaturePrefix } = require(
   '../../functions/redeem-access-code/src/grantSignature.js'
 );
@@ -59,6 +61,25 @@ describe('redeem-access-code grant signature', () => {
     const lookalike = { ...forged, code: `v1.${'ab'.repeat(32)}` };
     assert.equal(hasSignaturePrefix(lookalike), true);
     assert.equal(verifyRedemptionRow(lookalike, 'user-1', now), null);
+  });
+
+  it('fails closed when GRANT_PEPPER is unset', () => {
+    const previous = process.env.GRANT_PEPPER;
+    delete process.env.GRANT_PEPPER;
+    try {
+      const unsigned = {
+        userId: 'user-1',
+        codeId: 'code-1',
+        code: 'AAC-PILOT',
+        redeemedAt: fields.redeemedAt,
+        accessExpiresAt: fields.accessExpiresAt,
+        status: 'active',
+      };
+      assert.equal(signedCodeValue(fields), null);
+      assert.equal(verifyRedemptionRow(unsigned, 'user-1', Date.parse('2026-06-01T00:00:00.000Z')), null);
+    } finally {
+      process.env.GRANT_PEPPER = previous;
+    }
   });
 
   it('treats a null accessExpiresAt as a non-expiring grant', () => {
