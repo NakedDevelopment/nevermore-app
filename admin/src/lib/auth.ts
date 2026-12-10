@@ -4,6 +4,7 @@ import type { Models } from "appwrite";
 import type { User } from "../types";
 import { showAppwriteError } from "./notifications";
 import { isForbiddenError, isUnauthorizedError } from "./errorHandler";
+import { resolveAdminAppwriteId } from "./appwriteIds";
 
 const DATABASE_ID = import.meta.env.VITE_APPWRITE_DATABASE_ID || '';
 const USER_PROFILES_COLLECTION_ID = import.meta.env.VITE_APPWRITE_USER_PROFILES_COLLECTION_ID || 'user_profiles';
@@ -256,7 +257,10 @@ export const createPasswordRecovery = async (
     // Routed through the send-password-reset-email Appwrite function so the
     // mail goes out via Brevo. account.createRecovery() would use Appwrite's
     // built-in mailer instead, which is what made these arrive Appwrite-branded.
-    const functionId = import.meta.env.VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID;
+    const functionId = resolveAdminAppwriteId(
+      'VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID',
+      import.meta.env.VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID
+    );
     if (!functionId) {
       throw new Error(
         'VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID is not configured. Please check your .env file.'
