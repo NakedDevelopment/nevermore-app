@@ -1,13 +1,19 @@
-import { ID, Models, Query } from 'react-native-appwrite';
+import { ID, Models, Permission, Query, Role } from 'react-native-appwrite';
 import { tablesDB, account, functions } from './appwrite.config';
 import appwriteConfig from './appwrite.config';
 import { APPWRITE_DATABASE_ID, APPWRITE_INVITATIONS_COLLECTION_ID } from '@env';
 import { isUnauthorizedError } from './errorHandler';
 import { showAppwriteError } from './notifications';
 import { userProfileService } from './userProfile.service';
+import { throwIfUnconfigured } from './appwriteIds';
+import {
+  acceptedInvitationFromExecution,
+  invitationFromLookup,
+  invitationLookupFromExecution,
+  shareDecisionFromExecution,
+} from './invitationAccessClient';
 import {
   sharedAccessStatusAfterLookupFailure,
-  storedSubscriptionBlocksSharedAccess,
 } from './subscriptionStatusSync';
 import { Platform } from 'react-native';
 import { buildInviteLink } from '../constants/deepLinks';
@@ -27,7 +33,6 @@ async function getCurrentUser(): Promise<Models.User<Models.Preferences> | null>
 // by hand (no 0/O, 1/I/L).
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CODE_SEGMENT_LENGTH = 6;
-const CODE_VALIDITY_DAYS = 30;
 
 function generateInvitationCode(): string {
   let segment = '';
@@ -81,7 +86,7 @@ export interface AcceptInvitationParams {
 }
 
 export type SharedAccessResolution =
-  | { status: 'active'; invitation: Invitation }
+  | { status: 'active'; invitation: Invitation; inviterName: string }
   | { status: 'none' }
   | { status: 'unavailable' };
 
@@ -146,9 +151,9 @@ class InvitationService {
     throw new Error('Failed to generate a unique invitation code. Please try again.');
   }
 
-  // `expiresAt` requires a matching attribute on the invitations collection.
-  // Older environments that haven't added it yet still get a working
-  // (non-expiring) invitation instead of a hard failure.
+  // The invitations collection has no expiresAt attribute. Row security
+  // needs the inviter on the row itself so a later collection lockdown does
+  // not hide the inviter's own invites.
   private async createInvitationRow(data: {
     rowId: string;
     inviterId: string;
@@ -157,24 +162,22 @@ class InvitationService {
     status: Invitation['status'];
     invitationToken: string;
     deepLink: string;
-    expiresAt: string;
   }): Promise<Models.Document> {
-    const { rowId, expiresAt, ...rest } = data;
-    try {
-      return await tablesDB.createRow({
-        databaseId: APPWRITE_DATABASE_ID,
-        tableId: APPWRITE_INVITATIONS_COLLECTION_ID,
-        rowId,
-        data: { ...rest, expiresAt } as Record<string, unknown>,
-      }) as unknown as Models.Document;
-    } catch {
-      return await tablesDB.createRow({
-        databaseId: APPWRITE_DATABASE_ID,
-        tableId: APPWRITE_INVITATIONS_COLLECTION_ID,
-        rowId,
-        data: rest as Record<string, unknown>,
-      }) as unknown as Models.Document;
-    }
+    const { rowId, inviterId, ...rest } = data;
+    return await tablesDB.createRow({
+      databaseId: APPWRITE_DATABASE_ID,
+      tableId: APPWRITE_INVITATIONS_COLLECTION_ID,
+      rowId,
+      data: { ...rest, inviterId } as Record<string, unknown>,
+      // invitations is create/read/update(users) with row security, and
+      // delete(users) is not on the collection. The inviter can delete only
+      // this row, because the delete permission is on the row.
+      permissions: [
+        Permission.read(Role.user(inviterId)),
+        Permission.update(Role.user(inviterId)),
+        Permission.delete(Role.user(inviterId)),
+      ],
+    }) as unknown as Models.Document;
   }
 
   private isExpired(invitation: Invitation): boolean {
@@ -236,28 +239,29 @@ class InvitationService {
 
       const invitationToken = await this.generateUniqueInvitationCode();
       const deepLink = buildInviteLink(invitationToken);
-      const expiresAt = new Date(Date.now() + CODE_VALIDITY_DAYS * 24 * 60 * 60 * 1000).toISOString();
+      const ownProfile = inviterProfileId
+        ? null
+        : await userProfileService.getUserProfileByAuthId(currentUser.$id);
+      const resolvedProfileId = inviterProfileId || ownProfile?.$id || '';
+      if (!resolvedProfileId) {
+        throw new Error('Your profile is missing, so this invitation cannot be created.');
+      }
 
       const invitation = await this.createInvitationRow({
         rowId: ID.unique(),
         inviterId: currentUser.$id,
-        inviterProfileId: inviterProfileId || '',
+        inviterProfileId: resolvedProfileId,
         email,
         status: 'pending',
         invitationToken,
         deepLink,
-        expiresAt,
       });
 
       try {
         await this.sendInvitationEmail(email, invitationToken);
       } catch (sendError: any) {
         try {
-          await tablesDB.deleteRow({
-            databaseId: APPWRITE_DATABASE_ID,
-            tableId: APPWRITE_INVITATIONS_COLLECTION_ID,
-            rowId: invitation.$id,
-          });
+          await this.deleteOwnInvitationRow(invitation.$id);
         } catch {
           // If cleanup fails, the pending invite can still be removed from Manage Invites.
         }
@@ -281,24 +285,24 @@ class InvitationService {
   }
 
   async getInvitationByToken(token: string): Promise<Invitation | null> {
-    try {
-      this.validateConfig();
-
-      const response = await tablesDB.listRows({
-        databaseId: APPWRITE_DATABASE_ID,
-        tableId: APPWRITE_INVITATIONS_COLLECTION_ID,
-        queries: [Query.equal('invitationToken', token)],
-      });
-
-      if (response.rows.length > 0) {
-        const invitation = response.rows[0] as unknown as Invitation;
-        return invitation;
-      }
-
-      return null;
-    } catch (error: any) {
+    const trimmed = token.trim();
+    if (!trimmed) {
       return null;
     }
+
+    throwIfUnconfigured(
+      'APPWRITE_INVITATION_ACCESS_FUNCTION_ID',
+      appwriteConfig.invitationAccessFunctionId
+    );
+
+    const execution = await functions.createExecution({
+      functionId: appwriteConfig.invitationAccessFunctionId,
+      body: JSON.stringify({ action: 'lookupInvitation', token: trimmed }),
+      async: false,
+    });
+
+    const view = invitationLookupFromExecution(execution);
+    return view ? invitationFromLookup(view) as Invitation : null;
   }
 
   async getMyInvitations(): Promise<Invitation[]> {
@@ -341,7 +345,6 @@ class InvitationService {
 
       const invitationToken = await this.generateUniqueInvitationCode();
       const deepLink = buildInviteLink(invitationToken);
-      const expiresAt = new Date(Date.now() + CODE_VALIDITY_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
       try {
         await this.sendInvitationEmail(invitation.email, invitationToken);
@@ -355,7 +358,6 @@ class InvitationService {
           status: 'pending',
           invitationToken,
           deepLink,
-          expiresAt,
         },
         {
           status: 'pending',
@@ -371,51 +373,33 @@ class InvitationService {
     }
   }
 
-  async acceptInvitationRecord(invitation: Invitation, inviteeId?: string): Promise<Invitation> {
-    try {
-      this.validateConfig();
-
-      if (!invitation.$id) {
-        throw new Error('Invitation not found');
-      }
-
-      if (invitation.status !== 'pending') {
-        throw new Error(`Invitation has already been ${invitation.status}`);
-      }
-
-      const data: Partial<Invitation> = {
-        status: 'accepted',
-        acceptedAt: new Date().toISOString(),
-      };
-      if (inviteeId) {
-        data.inviteeId = inviteeId;
-      }
-
-      const updatedInvitation = await this.updateInvitationWithFallback(
-        invitation.$id,
-        data,
-        {
-          status: 'accepted',
-        }
-      );
-
-      return updatedInvitation as unknown as Invitation;
-    } catch (error: any) {
-      showAppwriteError(error, { skipUnauthorized: true });
-      throw new Error(error.message || 'Failed to accept invitation');
+  async acceptInvitationRecord(invitation: Invitation, _inviteeId?: string): Promise<Invitation> {
+    if (!invitation.invitationToken) {
+      throw new Error('Invitation not found');
     }
+    return this.acceptInvitation(invitation.invitationToken);
   }
 
-  async acceptInvitation(token: string, inviteeId?: string): Promise<Invitation> {
+  async acceptInvitation(token: string, _inviteeId?: string): Promise<Invitation> {
     try {
-      this.validateConfig();
-
-      const result = await this.validateInvitationCode(token);
-      if (!result.ok) {
-        throw new Error(`Invitation is ${result.reason.replace('_', ' ')}`);
+      const code = token.trim().toUpperCase();
+      if (!code) {
+        throw new Error('Invitation is invalid');
       }
 
-      return await this.acceptInvitationRecord(result.invitation, inviteeId);
+      throwIfUnconfigured(
+        'APPWRITE_INVITATION_ACCESS_FUNCTION_ID',
+        appwriteConfig.invitationAccessFunctionId
+      );
+
+      const { jwt } = await account.createJWT();
+      const execution = await functions.createExecution({
+        functionId: appwriteConfig.invitationAccessFunctionId,
+        body: JSON.stringify({ action: 'acceptInvitation', token: code, jwt }),
+        async: false,
+      });
+
+      return acceptedInvitationFromExecution(execution) as Invitation;
     } catch (error: any) {
       showAppwriteError(error, { skipUnauthorized: true });
       throw new Error(error.message || 'Failed to accept invitation');
@@ -466,18 +450,15 @@ class InvitationService {
     try {
       this.validateConfig();
 
-      try {
-        await this.updateInvitationWithFallback(
-          invitationId,
-          {
-            status: 'upgraded',
-            upgradedAt: new Date().toISOString(),
-          },
-          null
-        );
-      } catch {
-        await this.deleteInvitation(invitationId);
-      }
+      // The invitee is not the inviter. Do not delete the row from this path.
+      await this.updateInvitationWithFallback(
+        invitationId,
+        {
+          status: 'upgraded',
+          upgradedAt: new Date().toISOString(),
+        },
+        null
+      );
     } catch (error: any) {
       showAppwriteError(error, { skipUnauthorized: true });
       throw new Error(error.message || 'Failed to update shared access');
@@ -524,8 +505,12 @@ class InvitationService {
         return { status: sharedAccessStatusAfterLookupFailure(sawConfirmedBlock) };
       }
       if (found.status === 'missing') return 'continue';
-      if (await this.inviterCanShareAccess(found.invitation)) {
-        return { status: 'active', invitation: found.invitation };
+      const decision = await this.inviterCanShareAccess(found.invitation);
+      if (decision.kind === 'unknown') {
+        return { status: sharedAccessStatusAfterLookupFailure(sawConfirmedBlock) };
+      }
+      if (decision.kind === 'allow') {
+        return { status: 'active', invitation: found.invitation, inviterName: decision.inviterName };
       }
       sawConfirmedBlock = true;
       return 'continue';
@@ -577,20 +562,31 @@ class InvitationService {
     }
   }
 
-  private async inviterCanShareAccess(invitation: Invitation): Promise<boolean> {
+  private async inviterCanShareAccess(
+    invitation: Invitation
+  ): Promise<{ kind: 'allow'; inviterName: string } | { kind: 'deny' } | { kind: 'unknown' }> {
+    if (!invitation.inviterId) {
+      return { kind: 'deny' };
+    }
+
     try {
-      const inviterProfile = await userProfileService.getUserProfileByAuthId(invitation.inviterId);
-      if (!inviterProfile) {
-        return true;
-      }
-
-      if (storedSubscriptionBlocksSharedAccess(inviterProfile.subscription_status)) {
-        return false;
-      }
-
-      return true;
+      throwIfUnconfigured(
+        'APPWRITE_INVITATION_ACCESS_FUNCTION_ID',
+        appwriteConfig.invitationAccessFunctionId
+      );
+      const { jwt } = await account.createJWT();
+      const execution = await functions.createExecution({
+        functionId: appwriteConfig.invitationAccessFunctionId,
+        body: JSON.stringify({
+          action: 'inviterCanShare',
+          jwt,
+          inviterId: invitation.inviterId,
+        }),
+        async: false,
+      });
+      return shareDecisionFromExecution(execution);
     } catch {
-      return true;
+      return { kind: 'unknown' };
     }
   }
 
@@ -623,16 +619,36 @@ class InvitationService {
   async deleteInvitation(invitationId: string): Promise<void> {
     try {
       this.validateConfig();
-
-      await tablesDB.deleteRow({
-        databaseId: APPWRITE_DATABASE_ID,
-        tableId: APPWRITE_INVITATIONS_COLLECTION_ID,
-        rowId: invitationId,
-      });
+      await this.deleteOwnInvitationRow(invitationId);
     } catch (error: any) {
       showAppwriteError(error, { skipUnauthorized: true });
       throw new Error(error.message || 'Failed to delete invitation');
     }
+  }
+
+  // Revoke's delete fallback and the failed-send cleanup both come through
+  // here. The row has to belong to the signed-in inviter before deleteRow.
+  private async deleteOwnInvitationRow(invitationId: string): Promise<void> {
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+      throw new Error('User must be authenticated to remove invitations');
+    }
+
+    const row = await tablesDB.getRow({
+      databaseId: APPWRITE_DATABASE_ID,
+      tableId: APPWRITE_INVITATIONS_COLLECTION_ID,
+      rowId: invitationId,
+    }) as unknown as Invitation;
+
+    if (row.inviterId !== currentUser.$id) {
+      throw new Error('You can only remove your own invitations');
+    }
+
+    await tablesDB.deleteRow({
+      databaseId: APPWRITE_DATABASE_ID,
+      tableId: APPWRITE_INVITATIONS_COLLECTION_ID,
+      rowId: invitationId,
+    });
   }
 }
 
