@@ -17,6 +17,29 @@
                 "rows.write",
                 "users.read"
             ]
+        },
+        {
+            "$id": "6a9567c1001f9111cf5f",
+            "name": "send-password-reset-email",
+            "runtime": "node-22",
+            "entrypoint": "src/main.js",
+            "commands": "npm install",
+            "path": "functions/send-password-reset-email",
+            "execute": ["any"],
+            "enabled": true,
+            "logging": true,
+            "timeout": 15,
+            "scopes": [
+                "users.read",
+                "users.write"
+            ],
+            "variables": [
+                { "key": "BREVO_API_KEY" },
+                { "key": "BREVO_PASSWORD_RESET_TEMPLATE_ID" },
+                { "key": "APPWRITE_API_KEY" },
+                { "key": "APPWRITE_FUNCTION_API_ENDPOINT" },
+                { "key": "APPWRITE_FUNCTION_PROJECT_ID" }
+            ]
         }
     ]
 }

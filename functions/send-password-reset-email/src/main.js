@@ -1,82 +1,118 @@
 const { Client, Users, Query } = require('node-appwrite');
+const logic = require('./logic');
+
+// Guest-callable password reset. The dynamic execution key
+// (x-appwrite-key) carries this function's scopes from appwrite.config.json:
+// users.read (list by email) and users.write (createToken, updatePrefs).
+// APPWRITE_API_KEY is an optional override. Endpoint and project id are
+// injected by Appwrite.
+//
+// Older reset tokens cannot be revoked. node-appwrite Users has createToken
+// and session delete, and no list/delete for the tokens collection. A new
+// request does not invalidate a secret that was already emailed. Secrets
+// expire after RESET_TOKEN_EXPIRE_SECONDS (15 minutes).
+
+function sleep(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function finishGeneric(res, startedAt) {
+  const wait = logic.padDelayMs(startedAt, Date.now());
+  if (wait > 0) await sleep(wait);
+  const response = logic.genericSuccessResponse();
+  return res.json(response.body, response.status);
+}
 
 module.exports = async ({ req, res, log, error }) => {
-  let payload = {};
-  try {
-    payload = req.body ? JSON.parse(req.body) : {};
-  } catch (err) {
-    return res.json({ success: false, message: 'Invalid JSON payload' }, 400);
+  const startedAt = Date.now();
+
+  const parsed = logic.parseBody(req.body);
+  if (!parsed.ok) {
+    const response = logic.publicResponse('invalid_json');
+    return res.json(response.body, response.status);
   }
 
-  const { email, deepLink } = payload;
+  const input = logic.validateResetInput(parsed.payload);
+  if (!input.ok) {
+    const response = logic.publicResponse(input.reason);
+    return res.json(response.body, response.status);
+  }
 
-  if (!email || !deepLink) {
-    return res.json({ success: false, message: 'email and deepLink are required' }, 400);
+  const email = input.email;
+  const masked = logic.maskEmail(email);
+
+  if (!logic.isAllowedDeepLink(input.deepLink)) {
+    log(`Password reset skipped for ${masked}: deep link is not allowlisted`);
+    return finishGeneric(res, startedAt);
   }
 
   const brevoApiKey = process.env.BREVO_API_KEY;
-  const templateIdRaw = process.env.BREVO_PASSWORD_RESET_TEMPLATE_ID;
-
-  if (!brevoApiKey) {
-    error('BREVO_API_KEY is not configured');
-    return res.json({ success: false, message: 'Email provider is not configured' }, 500);
-  }
-
-  // No numeric fallback on purpose: a `|| '1'` style default silently sends
-  // whatever template happens to occupy that slot in Brevo when the env var
-  // is missing on the deployed function.
-  const brevoTemplateId = Number(templateIdRaw);
-  if (!templateIdRaw || !Number.isInteger(brevoTemplateId) || brevoTemplateId <= 0) {
-    error(`BREVO_PASSWORD_RESET_TEMPLATE_ID is missing or invalid: ${JSON.stringify(templateIdRaw)}`);
-    return res.json({ success: false, message: 'Email template is not configured' }, 500);
+  const brevoTemplateId = logic.parseTemplateId(process.env.BREVO_PASSWORD_RESET_TEMPLATE_ID);
+  if (!brevoApiKey || !brevoTemplateId) {
+    error('Password reset email is not configured');
+    return finishGeneric(res, startedAt);
   }
 
   const endpoint = process.env.APPWRITE_FUNCTION_API_ENDPOINT;
   const projectId = process.env.APPWRITE_FUNCTION_PROJECT_ID;
-  const dynamicKeyRaw = process.env.APPWRITE_API_KEY || req.headers['x-appwrite-key'] || '';
-  const dynamicKey = Array.isArray(dynamicKeyRaw) ? String(dynamicKeyRaw[0] || '') : String(dynamicKeyRaw);
+  const headerKey = req.headers && (req.headers['x-appwrite-key'] || req.headers['X-Appwrite-Key']);
+  const serverKey = logic.readServerKey({
+    envKey: process.env.APPWRITE_API_KEY,
+    headerKey,
+  });
 
-  let client;
-  try {
-    client = new Client()
-      .setEndpoint(endpoint)
-      .setProject(projectId)
-      .setKey(dynamicKey);
-  } catch (err) {
-    error('Failed to construct Appwrite client: ' + err.message);
-    return res.json({ success: false, message: 'Failed to configure Appwrite client', debug: err.message }, 500);
+  if (!endpoint || !projectId || !serverKey) {
+    error('Password reset is missing its Appwrite endpoint, project, or key');
+    return finishGeneric(res, startedAt);
   }
 
-  const users = new Users(client);
+  let users;
+  try {
+    const client = new Client().setEndpoint(endpoint).setProject(projectId).setKey(serverKey);
+    users = new Users(client);
+  } catch (err) {
+    error('Failed to construct Appwrite client: ' + logic.redactSecrets(err && err.message, email));
+    return finishGeneric(res, startedAt);
+  }
 
   let user = null;
   try {
     const existing = await users.list([Query.equal('email', email)]);
-    if (existing.total > 0) {
+    if (existing.total > 0 && existing.users && existing.users[0]) {
       user = existing.users[0];
     }
   } catch (err) {
-    error('Failed to look up user: ' + err.message);
-    return res.json({ success: false, message: 'Failed to process password reset request', debug: err.message }, 500);
+    error('Failed to look up user: ' + logic.redactSecrets(err && err.message, email));
+    return finishGeneric(res, startedAt);
   }
 
   if (!user) {
-    // Don't create an account and don't reveal whether this email is registered.
-    log(`Password reset requested for unknown email ${email}`);
-    return res.json({ success: true });
+    log(`Password reset requested for unknown email ${masked}`);
+    return finishGeneric(res, startedAt);
+  }
+
+  const decision = logic.decideCooldown(logic.timestampsFromPrefs(user.prefs), Date.now());
+  if (!decision.send) {
+    log(`Password reset skipped for ${masked}: ${decision.reason}`);
+    return finishGeneric(res, startedAt);
   }
 
   let secret;
   try {
-    const token = await users.createToken(user.$id, 6, 3600);
+    const token = await users.createToken(
+      user.$id,
+      logic.RESET_TOKEN_LENGTH,
+      logic.RESET_TOKEN_EXPIRE_SECONDS
+    );
     secret = token.secret;
   } catch (err) {
-    error('Failed to create reset token: ' + err.message);
-    return res.json({ success: false, message: 'Failed to create password reset token', debug: err.message }, 500);
+    error('Failed to create reset token: ' + logic.redactSecrets(err && err.message, email));
+    return finishGeneric(res, startedAt);
   }
 
-  const separator = deepLink.includes('?') ? '&' : '?';
-  const redirect = `${deepLink}${separator}userId=${encodeURIComponent(user.$id)}&secret=${encodeURIComponent(secret)}`;
+  const redirect = logic.buildResetRedirect(input.deepLink, user.$id, secret);
 
   try {
     const emailResponse = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -98,15 +134,23 @@ module.exports = async ({ req, res, log, error }) => {
 
     if (!emailResponse.ok) {
       const text = await emailResponse.text();
-      error('Brevo API error: ' + text);
-      return res.json({ success: false, message: 'Failed to send password reset email' }, 502);
+      error('Brevo API error: ' + logic.redactSecrets(text, email));
+      return finishGeneric(res, startedAt);
     }
   } catch (err) {
-    error('Failed to call Brevo API: ' + err.message);
-    return res.json({ success: false, message: 'Failed to send password reset email' }, 500);
+    error('Failed to call Brevo API: ' + logic.redactSecrets(err && err.message, email));
+    return finishGeneric(res, startedAt);
   }
 
-  log(`Password reset email sent to ${email} via Brevo template ${brevoTemplateId}`);
+  try {
+    const prefs = logic.mergeResetPrefs(user.prefs, decision.timestamps);
+    await users.updatePrefs(user.$id, prefs);
+  } catch (err) {
+    // The mail already went out. A missed stamp only means the next request
+    // inside the window is not counted. Do not fail the caller.
+    error('Failed to store password reset cooldown: ' + logic.redactSecrets(err && err.message, email));
+  }
 
-  return res.json({ success: true });
+  log(`Password reset email sent to ${masked}`);
+  return finishGeneric(res, startedAt);
 };
