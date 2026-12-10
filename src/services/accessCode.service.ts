@@ -1,12 +1,9 @@
 import { Query } from 'react-native-appwrite';
 import { tablesDB, account, functions } from './appwrite.config';
 import appwriteConfig from './appwrite.config';
-import {
-  APPWRITE_DATABASE_ID,
-  APPWRITE_ACCESS_CODES_COLLECTION_ID,
-  APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID,
-} from '@env';
-import { isUnauthorizedError } from './errorHandler';
+import { APPWRITE_DATABASE_ID } from '@env';
+import { throwIfUnconfigured } from './appwriteIds';
+import { requestServerConfirmedAdminAccess } from './adminAccessGrant';
 import { showAppwriteError } from './notifications';
 
 // Administrator-issued access codes (pilots, research, corporate/bulk
@@ -55,29 +52,16 @@ export type AccessCodeValidationResult =
   | { ok: true; accessCode: AccessCode }
   | { ok: false; reason: AccessCodeValidationReason };
 
-async function getCurrentUserId(): Promise<string | null> {
-  try {
-    const user = await account.get();
-    return user.$id;
-  } catch (error) {
-    if (isUnauthorizedError(error)) {
-      return null;
-    }
-    return null;
-  }
-}
-
 class AccessCodeService {
   private validateConfig(): void {
     if (!APPWRITE_DATABASE_ID) {
       throw new Error('APPWRITE_DATABASE_ID is not configured. Please check your .env file.');
     }
-    if (!APPWRITE_ACCESS_CODES_COLLECTION_ID) {
-      throw new Error('APPWRITE_ACCESS_CODES_COLLECTION_ID is not configured. Please check your .env file.');
-    }
-    if (!APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID) {
-      throw new Error('APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID is not configured. Please check your .env file.');
-    }
+    throwIfUnconfigured('APPWRITE_ACCESS_CODES_COLLECTION_ID', appwriteConfig.accessCodesCollectionId);
+    throwIfUnconfigured(
+      'APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID',
+      appwriteConfig.accessCodeRedemptionsCollectionId
+    );
   }
 
   async getAccessCodeByCode(code: string): Promise<AccessCode | null> {
@@ -86,7 +70,7 @@ class AccessCodeService {
 
       const response = await tablesDB.listRows({
         databaseId: APPWRITE_DATABASE_ID,
-        tableId: APPWRITE_ACCESS_CODES_COLLECTION_ID,
+        tableId: appwriteConfig.accessCodesCollectionId,
         queries: [Query.equal('code', code)],
       });
 
@@ -145,11 +129,10 @@ class AccessCodeService {
   // redeem on someone else's behalf.
   async redeemAccessCode(rawCode: string): Promise<{ accessExpiresAt: string | null }> {
     try {
-      if (!appwriteConfig.accessCodeRedemptionFunctionId) {
-        throw new Error(
-          'APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID is not configured. Please check your .env file.'
-        );
-      }
+      throwIfUnconfigured(
+        'APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID',
+        appwriteConfig.accessCodeRedemptionFunctionId
+      );
 
       const { jwt } = await account.createJWT();
 
@@ -177,32 +160,18 @@ class AccessCodeService {
     }
   }
 
-  // Powers adminAccessStore — is there a still-valid grant for this user?
+  // Powers adminAccessStore. This does not read access_code_redemptions.
+  // Any signed-in user can create a row there, so a client-side list would
+  // trust a forged grant. The redeem-access-code function checks the caller's
+  // JWT and returns a grant only when the row carries a server HMAC.
+  // Fail closed: errors and unconfirmed payloads are "no admin access".
   async getActiveAccessForCurrentUser(): Promise<AccessCodeRedemption | null> {
-    try {
-      this.validateConfig();
-
-      const userId = await getCurrentUserId();
-      if (!userId) {
-        return null;
-      }
-
-      const response = await tablesDB.listRows({
-        databaseId: APPWRITE_DATABASE_ID,
-        tableId: APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID,
-        queries: [
-          Query.equal('userId', userId),
-          Query.equal('status', 'active'),
-          Query.orderDesc('$createdAt'),
-        ],
-      });
-
-      const redemptions = response.rows as unknown as AccessCodeRedemption[];
-      const now = Date.now();
-      return redemptions.find((r) => !r.accessExpiresAt || new Date(r.accessExpiresAt).getTime() > now) || null;
-    } catch {
-      return null;
-    }
+    const grant = await requestServerConfirmedAdminAccess({
+      functionId: appwriteConfig.accessCodeRedemptionFunctionId,
+      createJWT: () => account.createJWT(),
+      createExecution: (args) => functions.createExecution(args),
+    });
+    return grant;
   }
 }
 

@@ -1,4 +1,5 @@
 const { Client, Account, TablesDB, Query, ID, Permission, Role } = require('node-appwrite');
+const { signedCodeValue, verifyRedemptionRow, hasSignaturePrefix } = require('./grantSignature');
 
 // Redeems an administrator-issued access code (pilot/research/bulk/promo —
 // see admin/src/lib/accessCodes.ts) for the calling user.
@@ -16,6 +17,12 @@ const { Client, Account, TablesDB, Query, ID, Permission, Role } = require('node
 // Caller identity comes from a short-lived JWT (see accessCode.service.ts,
 // account.createJWT()) rather than a client-supplied userId, so a user can't
 // redeem on someone else's behalf by passing a different id in the payload.
+//
+// action "check" is read-only: it lists this user's redemption rows with the
+// function API key and returns a grant only when the row's `code` field is
+// an HMAC this file produced (see grantSignature.js). A row the user created
+// themselves can copy every other column and can point at a real access code,
+// but it cannot carry a valid HMAC, so it does not grant access.
 module.exports = async ({ req, res, error }) => {
   let payload = {};
   try {
@@ -24,8 +31,9 @@ module.exports = async ({ req, res, error }) => {
     return res.json({ success: false, reason: 'invalid_request', message: 'Invalid JSON payload' }, 400);
   }
 
+  const action = payload.action === 'check' ? 'check' : 'redeem';
   const { code, jwt } = payload;
-  if (!code || !jwt) {
+  if (!jwt || (action === 'redeem' && !code)) {
     return res.json({ success: false, reason: 'invalid_request', message: 'code and jwt are required' }, 400);
   }
 
@@ -62,6 +70,10 @@ module.exports = async ({ req, res, error }) => {
   if (!databaseId) {
     error('APPWRITE_DATABASE_ID is not configured');
     return res.json({ success: false, reason: 'server_error', message: 'Function is not configured' }, 500);
+  }
+
+  if (action === 'check') {
+    return checkMyAccess({ res, error, tablesDB, databaseId, redemptionsCollectionId, accessCodesCollectionId, user });
   }
 
   const normalizedCode = String(code).trim().toUpperCase();
@@ -102,6 +114,7 @@ module.exports = async ({ req, res, error }) => {
   // Belt-and-suspenders check ahead of the write — the unique index on
   // (userId, codeId) is the actual guarantee against a double redemption
   // racing this check.
+  let existingUnsignedRow = null;
   try {
     const existing = await tablesDB.listRows({
       databaseId,
@@ -109,7 +122,20 @@ module.exports = async ({ req, res, error }) => {
       queries: [Query.equal('codeId', accessCode.$id), Query.equal('userId', user.$id), Query.limit(1)],
     });
     if (existing.rows.length > 0) {
-      return res.json({ success: false, reason: 'already_redeemed' }, 409);
+      const existingRow = existing.rows[0];
+      // A v1 signature means this function already recorded the redemption
+      // (or someone stored a lookalike they cannot actually sign). Either
+      // way it is not a fresh redeem. Unsigned rows are not grants — the
+      // user may have inserted one — so fall through and replace that row
+      // after a real slot is claimed.
+      if (hasSignaturePrefix(existingRow)) {
+        const grant = verifyRedemptionRow(existingRow, user.$id, Date.now());
+        return res.json(
+          { success: false, reason: 'already_redeemed', accessExpiresAt: grant ? grant.accessExpiresAt : null },
+          409
+        );
+      }
+      existingUnsignedRow = existingRow;
     }
   } catch (err) {
     error('Failed to check existing redemptions: ' + err.message);
@@ -160,23 +186,44 @@ module.exports = async ({ req, res, error }) => {
     ? new Date(redeemedAt.getTime() + accessCode.accessDurationDays * 24 * 60 * 60 * 1000).toISOString()
     : undefined;
 
+  const grantFields = {
+    userId: user.$id,
+    codeId: accessCode.$id,
+    redeemedAt: redeemedAt.toISOString(),
+    accessExpiresAt,
+    status: 'active',
+  };
+  // `code` holds the server HMAC, not the human code. The human code stays
+  // on the access_codes row (admin-writable only). 67 chars: "v1." + sha256 hex.
+  const rowData = {
+    codeId: grantFields.codeId,
+    code: signedCodeValue(grantFields),
+    userId: grantFields.userId,
+    redeemedAt: grantFields.redeemedAt,
+    accessExpiresAt: grantFields.accessExpiresAt,
+    status: 'active',
+  };
+
   try {
-    await tablesDB.createRow({
-      databaseId,
-      tableId: redemptionsCollectionId,
-      rowId: ID.unique(),
-      data: {
-        codeId: accessCode.$id,
-        code: accessCode.code,
-        userId: user.$id,
-        redeemedAt: redeemedAt.toISOString(),
-        accessExpiresAt,
-        status: 'active',
-      },
-      // Row security is on for this collection — without this, the user
-      // couldn't read their own redemption record back.
-      permissions: [Permission.read(Role.user(user.$id))],
-    });
+    if (existingUnsignedRow) {
+      await tablesDB.updateRow({
+        databaseId,
+        tableId: redemptionsCollectionId,
+        rowId: existingUnsignedRow.$id,
+        data: rowData,
+      });
+    } else {
+      await tablesDB.createRow({
+        databaseId,
+        tableId: redemptionsCollectionId,
+        rowId: ID.unique(),
+        data: rowData,
+        // Row security is on for this collection — without this, the user
+        // couldn't read their own redemption record back. Read access is not
+        // what grants admin access; the HMAC above is.
+        permissions: [Permission.read(Role.user(user.$id))],
+      });
+    }
   } catch (err) {
     // Most likely the unique (userId, codeId) index rejecting a concurrent
     // duplicate redemption from the same user that slipped past the check
@@ -200,3 +247,70 @@ module.exports = async ({ req, res, error }) => {
 
   return res.json({ success: true, accessExpiresAt: accessExpiresAt || null });
 };
+
+// Read-only. Identity is the JWT user, never a userId in the body.
+// Scans every redemption row for that user (paginated) and accepts only
+// HMAC-valid active grants. Forged rows are skipped. Fail closed on errors.
+const ACCESS_CHECK_ROW_CAP = 2000;
+
+async function checkMyAccess({ res, error, tablesDB, databaseId, redemptionsCollectionId, accessCodesCollectionId, user }) {
+  let scanned = 0;
+  let cursor;
+  try {
+    while (scanned < ACCESS_CHECK_ROW_CAP) {
+      const queries = [
+        Query.equal('userId', user.$id),
+        Query.equal('status', 'active'),
+        Query.limit(100),
+      ];
+      if (cursor) {
+        queries.push(Query.cursorAfter(cursor));
+      }
+      const page = await tablesDB.listRows({
+        databaseId,
+        tableId: redemptionsCollectionId,
+        queries,
+      });
+      if (!page.rows.length) {
+        break;
+      }
+      for (const row of page.rows) {
+        scanned += 1;
+        const grant = verifyRedemptionRow(row, user.$id, Date.now());
+        if (!grant) {
+          continue;
+        }
+        let humanCode = '';
+        try {
+          const accessCode = await tablesDB.getRow({
+            databaseId,
+            tableId: accessCodesCollectionId,
+            rowId: grant.codeId,
+          });
+          humanCode = typeof accessCode.code === 'string' ? accessCode.code : '';
+        } catch {
+          humanCode = '';
+        }
+        return res.json({
+          success: true,
+          serverConfirmed: true,
+          active: true,
+          codeId: grant.codeId,
+          code: humanCode,
+          userId: grant.userId,
+          redeemedAt: grant.redeemedAt,
+          accessExpiresAt: grant.accessExpiresAt,
+          status: 'active',
+        });
+      }
+      cursor = page.rows[page.rows.length - 1].$id;
+      if (page.rows.length < 100) {
+        break;
+      }
+    }
+    return res.json({ success: true, serverConfirmed: true, active: false });
+  } catch (err) {
+    error('Failed to check access grant: ' + err.message);
+    return res.json({ success: false, serverConfirmed: false, active: false, reason: 'server_error' }, 500);
+  }
+}
