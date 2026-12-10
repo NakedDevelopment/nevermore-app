@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, StatusBar, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, StatusBar, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Canvas, Image as SkiaImage, useImage } from '@shopify/react-native-skia';
@@ -19,8 +19,8 @@ import { finishNotificationPrompt } from '../../utils/notificationOptInFlow';
 
 export function NotificationOptIn() {
   const navigation = useNavigation<any>();
-  const width = Dimensions.get('window').width;
-  const height = Dimensions.get('window').height;
+  const { width, height } = useWindowDimensions();
+  const compact = height < 700;
   const bg = useImage(require('../../assets/gradient.png'));
   const { completeOnboarding } = useOnboardingStore();
   const [isLoading, setIsLoading] = useState(false);
@@ -104,32 +104,38 @@ export function NotificationOptIn() {
           <View style={styles.headerSpacer} />
         </View>
 
-        <View style={styles.content}>
+        <View style={styles.copy}>
+          <Text style={[styles.title, compact && styles.titleCompact]} maxFontSizeMultiplier={1.2}>
+            A LITTLE NUDGE,{'\n'}NOT A LECTURE
+          </Text>
+          <Text style={[styles.body, compact && styles.bodyCompact]} maxFontSizeMultiplier={1.2}>
+            Want one private daily reminder so Nevermore doesn't disappear into your phone?
+          </Text>
+          <Text style={styles.subline} maxFontSizeMultiplier={1.2}>
+            One reminder a day. No spam. No judgment.
+          </Text>
+        </View>
+
+        <View style={styles.flexFill} pointerEvents="none">
           {videoFailed ? <RavenLoopAnimation /> : null}
-          <View style={videoFailed ? undefined : styles.copyScrim}>
-            <Text style={styles.title}>STAY CONNECTED</Text>
-            <Text style={styles.description}>
-              One short message a day from Nevermore, delivered at the same local time. Forty messages, in
-              order—then they stop. Tap to open the app any time.
-            </Text>
-          </View>
         </View>
 
         <View style={styles.buttonContainer}>
           <Button
-            title={isLoading ? 'One moment...' : 'Turn on notifications'}
+            title={isLoading ? 'One moment...' : 'Yes, remind me'}
             onPress={handleEnableNotifications}
             variant="primary"
             size="medium"
             disabled={isLoading}
           />
-          <Button
-            title="Not now"
+          <TouchableOpacity
             onPress={handleNotNow}
-            variant="secondary"
-            size="medium"
             disabled={isLoading}
-          />
+            accessibilityRole="button"
+            style={styles.notNowButton}
+          >
+            <Text style={[styles.notNowText, isLoading && styles.notNowDisabled]}>Not now</Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     </View>
@@ -163,36 +169,66 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
   },
-  content: {
-    flex: 1,
-    paddingHorizontal: 20,
-    justifyContent: 'center',
-  },
-  // The moon in the loop sits under the centered copy and drops white text to
-  // about 2.6:1. A 62% black scrim brings that worst case above 5:1.
-  copyScrim: {
-    backgroundColor: 'rgba(0, 0, 0, 0.62)',
-    borderRadius: 12,
-    paddingVertical: 18,
-    paddingHorizontal: 12,
+  // Copy stays in the upper sky. The raven body in the loop starts near the
+  // vertical midpoint, so this block is top-aligned and never centered over it.
+  copy: {
+    paddingHorizontal: 24,
+    paddingTop: 4,
   },
   title: {
-    fontSize: 24,
+    fontSize: 26,
+    lineHeight: 32,
     color: '#ffffff',
-    marginBottom: 16,
+    marginBottom: 12,
     fontFamily: 'Cinzel_400Regular',
     textAlign: 'center',
   },
-  description: {
+  titleCompact: {
+    fontSize: 22,
+    lineHeight: 28,
+    marginBottom: 8,
+  },
+  body: {
     fontSize: 16,
     color: '#ffffff',
     lineHeight: 24,
     fontFamily: 'Roboto_400Regular',
     textAlign: 'center',
   },
+  bodyCompact: {
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  subline: {
+    marginTop: 10,
+    fontSize: 13,
+    lineHeight: 18,
+    color: 'rgba(255, 255, 255, 0.72)',
+    fontFamily: 'Roboto_400Regular',
+    textAlign: 'center',
+  },
+  flexFill: {
+    flex: 1,
+    justifyContent: 'center',
+  },
   buttonContainer: {
     paddingHorizontal: 20,
-    paddingBottom: 20,
-    gap: 12,
+    paddingBottom: 12,
+    gap: 4,
+  },
+  notNowButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingVertical: 8,
+  },
+  notNowText: {
+    color: '#8b5cf6',
+    fontSize: 16,
+    fontFamily: 'Roboto_500Medium',
+    textAlign: 'center',
+  },
+  notNowDisabled: {
+    opacity: 0.6,
   },
 });

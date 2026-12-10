@@ -32,7 +32,10 @@
           "audio",
           "remote-notification"
         ],
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocationWhenInUseUsageDescription": "Nevermore doesn't use your location. This permission is only referenced by a library and is never requested.",
+        "NSMotionUsageDescription": "Nevermore doesn't use motion data. This permission is only referenced by a library and is never requested.",
+        "NSPhotoLibraryUsageDescription": "Nevermore doesn't access your photos. This permission is only referenced by a library and is never requested."
       }
     },
     "android": {
@@ -125,6 +128,7 @@
         "onesignal-expo-plugin",
         {
           "mode": "production",
+          "disableLocation": true,
           "smallIcons": ["./src/assets/notification_icon_android.png"],
           "smallIconAccentColor": "#8B5CF6"
         }
