@@ -1,13 +1,13 @@
 // Env value first, then a known ID. Same rule as the access-code fallbacks:
 // a non-empty env value always wins, and names without a known ID stay empty.
 //
-// Sources (repo only):
-// - VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID → functions/send-password-reset-email
+// Sources:
+// - VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID → live Appwrite function list
 // - VITE_APPWRITE_PROJECT_ID → appwrite.config.json projectId
 // Database and storage bucket IDs are not in the repo, so they are omitted.
 
 export const ADMIN_APPWRITE_ID_FALLBACKS = {
-  VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID: 'send-password-reset-email',
+  VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID: '6a9567c1001f9111cf5f',
   VITE_APPWRITE_PROJECT_ID: '690e3baa001394c27759',
 } as const;
 

@@ -6,7 +6,7 @@ describe('resolveAdminAppwriteId', () => {
   it('uses the known ID when the env value is missing or empty', () => {
     assert.equal(
       resolveAdminAppwriteId('VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID', undefined),
-      'send-password-reset-email'
+      '6a9567c1001f9111cf5f'
     );
     assert.equal(
       resolveAdminAppwriteId('VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID', null),
@@ -14,7 +14,7 @@ describe('resolveAdminAppwriteId', () => {
     );
     assert.equal(
       resolveAdminAppwriteId('VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID', ''),
-      'send-password-reset-email'
+      '6a9567c1001f9111cf5f'
     );
     assert.equal(
       resolveAdminAppwriteId('VITE_APPWRITE_PROJECT_ID', undefined),
