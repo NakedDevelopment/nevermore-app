@@ -16,6 +16,7 @@ import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import { useAppNavigation } from '../../hooks/useAppNavigation';
 import { codeRedemptionService } from '../../services/codeRedemption.service';
+import { reportUnconfiguredCodeCheck } from '../../services/unconfiguredCodeCheck';
 import { usePendingInviteStore } from '../../store/pendingInvite.store';
 
 // Entry point for someone who received either a subscriber's shared-access
@@ -84,7 +85,8 @@ export function RedeemInviteCode() {
       // authStore redeems it after sign-up/sign-in.
       usePendingInviteStore.getState().setCode(result.code);
       return true;
-    } catch {
+    } catch (error) {
+      reportUnconfiguredCodeCheck(error);
       setErrorMessage('Something went wrong checking that code. Please try again.');
       return false;
     } finally {
