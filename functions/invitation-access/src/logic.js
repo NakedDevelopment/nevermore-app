@@ -5,6 +5,11 @@
 
 const SHARE_NAME_FALLBACK = 'someone who cares about you';
 
+// Same database id scripts/migrate-shared-subscription-schema.mjs already uses
+// when APPWRITE_DATABASE_ID is unset. Lets the function run with no custom
+// variables inside Appwrite.
+const DEFAULT_DATABASE_ID = '6912007500389741ee0f';
+
 function isRecord(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -206,6 +211,7 @@ function backfillMode(argv) {
 
 module.exports = {
   SHARE_NAME_FALLBACK,
+  DEFAULT_DATABASE_ID,
   parseBody,
   readServerKey,
   permissionRead,

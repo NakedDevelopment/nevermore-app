@@ -1,7 +1,10 @@
-// Code-level fallbacks for the access-code IDs that are not in the EAS
-// production env (build 115's bundle). A non-empty env value always wins.
-// Invitation, magic-url, and password-reset function IDs are intentionally
-// absent: those are already in the build, and this map must not invent IDs.
+// Code-level fallbacks for IDs that are not in the committed .env or the EAS
+// production env. A non-empty env value always wins.
+// The email invitation, magic-url, and password-reset function IDs are
+// intentionally absent: those are already in the build.
+// invitation-access is pinned in appwrite.config.json and is not in .env.
+
+export const INVITATION_ACCESS_FUNCTION_FALLBACK = 'invitation-access';
 
 export const ACCESS_CODE_ID_FALLBACKS = {
   APPWRITE_ACCESS_CODES_COLLECTION_ID: 'access_codes',
@@ -38,6 +41,9 @@ export function readEnvValue(fromImport: string | undefined | null, name: string
 export function resolveAppwriteId(name: string, envValue: string | undefined | null): string {
   if (typeof envValue === 'string' && envValue.length > 0) {
     return envValue;
+  }
+  if (name === 'APPWRITE_INVITATION_ACCESS_FUNCTION_ID') {
+    return INVITATION_ACCESS_FUNCTION_FALLBACK;
   }
   return ACCESS_CODE_ID_FALLBACKS[name as AccessCodeIdName] ?? '';
 }

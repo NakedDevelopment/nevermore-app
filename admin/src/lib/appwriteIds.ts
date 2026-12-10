@@ -4,11 +4,13 @@
 // Sources:
 // - VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID → live Appwrite function list
 // - VITE_APPWRITE_PROJECT_ID → appwrite.config.json projectId
+// - VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID → appwrite.config.json functions.$id
 // Database and storage bucket IDs are not in the repo, so they are omitted.
 
 export const ADMIN_APPWRITE_ID_FALLBACKS = {
   VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID: '6a9567c1001f9111cf5f',
   VITE_APPWRITE_PROJECT_ID: '690e3baa001394c27759',
+  VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID: 'invitation-access',
 } as const;
 
 export type AdminAppwriteIdName = keyof typeof ADMIN_APPWRITE_ID_FALLBACKS;

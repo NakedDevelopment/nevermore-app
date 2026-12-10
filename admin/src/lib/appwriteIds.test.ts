@@ -21,6 +21,14 @@ describe('resolveAdminAppwriteId', () => {
       '690e3baa001394c27759'
     );
     assert.equal(resolveAdminAppwriteId('VITE_APPWRITE_PROJECT_ID', ''), '690e3baa001394c27759');
+    assert.equal(
+      resolveAdminAppwriteId('VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID', undefined),
+      'invitation-access'
+    );
+    assert.equal(
+      resolveAdminAppwriteId('VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID', ''),
+      ADMIN_APPWRITE_ID_FALLBACKS.VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID
+    );
   });
 
   it('lets a non-empty env value win', () => {
@@ -29,6 +37,10 @@ describe('resolveAdminAppwriteId', () => {
       'from-env'
     );
     assert.equal(resolveAdminAppwriteId('VITE_APPWRITE_PROJECT_ID', 'project-from-env'), 'project-from-env');
+    assert.equal(
+      resolveAdminAppwriteId('VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID', 'from-env'),
+      'from-env'
+    );
   });
 
   it('does not invent fallbacks for IDs that are not in the map', () => {

@@ -4,9 +4,11 @@ const logic = require('./logic');
 // Server-side invitation and profile reads that the client must not do
 // once user_profiles and invitations stop allowing cross-user access.
 //
-// The API key is read from the function environment (APPWRITE_API_KEY) or,
-// when that is empty, from the execution key Appwrite injects as
-// x-appwrite-key. Nothing here is hardcoded.
+// The normal credential is Appwrite's dynamic execution key
+// (x-appwrite-key). Its permissions are the function scopes in
+// appwrite.config.json. APPWRITE_API_KEY is an optional override.
+// Endpoint and project id are injected by Appwrite. Database and
+// collection ids fall back in code, so no custom variables are required.
 module.exports = async ({ req, res, error }) => {
   const parsed = logic.parseBody(req.body);
   if (!parsed.ok) {
@@ -19,12 +21,12 @@ module.exports = async ({ req, res, error }) => {
   });
   const endpoint = process.env.APPWRITE_FUNCTION_API_ENDPOINT;
   const projectId = process.env.APPWRITE_FUNCTION_PROJECT_ID;
-  const databaseId = process.env.APPWRITE_DATABASE_ID;
+  const databaseId = process.env.APPWRITE_DATABASE_ID || logic.DEFAULT_DATABASE_ID;
   const invitationsCollectionId = process.env.APPWRITE_INVITATIONS_COLLECTION_ID || 'invitations';
   const userProfilesCollectionId = process.env.APPWRITE_USER_PROFILES_COLLECTION_ID || 'user_profiles';
 
   if (!serverKey || !endpoint || !projectId || !databaseId) {
-    error('invitation-access is missing its server key or database configuration');
+    error('invitation-access is missing its dynamic key or the injected endpoint and project');
     return res.json({ success: false, reason: 'server_error', message: 'Function is not configured' }, 500);
   }
 

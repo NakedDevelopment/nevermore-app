@@ -207,13 +207,17 @@ export const signOut = async (): Promise<void> => {
  * The collection also has no email attribute, so filtering profiles by
  * email could not succeed. coachEmailEligible resolves the Auth user by
  * email and then that user's profile by auth_id.
- * If the function id is missing or the call cannot be verified, skip the
- * gate so recovery still works.
+ * The function id falls back to invitation-access, so this build needs no
+ * new env value. If that call cannot be verified, skip the gate so
+ * recovery still works.
  */
 const assertCoachEmailForAdminRecovery = async (
   normalizedEmail: string
 ): Promise<void> => {
-  const functionId = import.meta.env.VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID;
+  const functionId = resolveAdminAppwriteId(
+    'VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID',
+    import.meta.env.VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID
+  );
   if (!functionId) {
     return;
   }

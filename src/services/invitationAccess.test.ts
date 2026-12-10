@@ -25,8 +25,16 @@ describe('invitation-access decisions', () => {
 
     const main = fs.readFileSync(path.join(root, 'functions/invitation-access/src/main.js'), 'utf8');
     assert.match(main, /process\.env\.APPWRITE_API_KEY/);
+    assert.match(main, /x-appwrite-key/);
     assert.match(main, /readServerKey/);
+    assert.match(main, /logic\.DEFAULT_DATABASE_ID/);
     assert.doesNotMatch(main, /setKey\(\s*['"]/);
+    assert.equal(logic.DEFAULT_DATABASE_ID.length > 0, true);
+
+    const config = JSON.parse(fs.readFileSync(path.join(root, 'appwrite.config.json'), 'utf8'));
+    const fn = config.functions.find((entry: { $id?: string }) => entry.$id === 'invitation-access');
+    assert.equal(fn.$id, 'invitation-access');
+    assert.deepEqual(fn.scopes, ['rows.read', 'rows.write', 'users.read']);
   });
 
   it('returns only the lookup fields the client needs', () => {
@@ -327,7 +335,7 @@ describe('invitation-access client switch', () => {
     const gateEnd = admin.indexOf('export const createPasswordRecovery');
     const gate = admin.slice(gateStart, gateEnd);
     assert.match(gate, /coachEmailEligible/);
-    assert.match(gate, /VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID/);
+    assert.match(gate, /resolveAdminAppwriteId\(\s*'VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID'/);
     assert.doesNotMatch(gate, /listRows/);
 
     const script = fs.readFileSync(path.join(root, 'scripts/backfill-invitation-invitee-read.mjs'), 'utf8');
