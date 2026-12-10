@@ -20,6 +20,7 @@ import { RootStackParamList, useAppNavigation } from '../../hooks/useAppNavigati
 import { codeRedemptionService } from '../../services/codeRedemption.service';
 import { invitationService } from '../../services/invitation.service';
 import { showSuccessNotification } from '../../services/notifications';
+import { reportUnconfiguredCodeCheck } from '../../services/unconfiguredCodeCheck';
 import { useAdminAccessStore } from '../../store/adminAccessStore';
 import { useAuthStore } from '../../store/authStore';
 import { useOnboardingStore } from '../../store/onboardingStore';
@@ -109,8 +110,9 @@ export function RedeemInviteCode() {
         usePendingInviteStore.getState().setIncomingToken(token);
         setCode(field.code);
         setErrorMessage('');
-      } catch {
+      } catch (error) {
         if (cancelled) return;
+        reportUnconfiguredCodeCheck(error);
         usePendingInviteStore.getState().clearIncomingToken();
         setCode('');
         setErrorMessage('Something went wrong checking that code. Please try again.');
@@ -180,7 +182,8 @@ export function RedeemInviteCode() {
         return;
       }
       navigateToHome();
-    } catch {
+    } catch (error) {
+      reportUnconfiguredCodeCheck(error);
       setErrorMessage('Something went wrong checking that code. Please try again.');
     } finally {
       setIsChecking(false);
@@ -225,7 +228,8 @@ export function RedeemInviteCode() {
       // authStore redeems it after sign-up/sign-in.
       usePendingInviteStore.getState().setCode(result.code);
       return true;
-    } catch {
+    } catch (error) {
+      reportUnconfiguredCodeCheck(error);
       setErrorMessage('Something went wrong checking that code. Please try again.');
       return false;
     } finally {

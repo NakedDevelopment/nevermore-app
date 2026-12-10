@@ -1,11 +1,8 @@
 import { Query } from 'react-native-appwrite';
 import { tablesDB, account, functions } from './appwrite.config';
 import appwriteConfig from './appwrite.config';
-import {
-  APPWRITE_DATABASE_ID,
-  APPWRITE_ACCESS_CODES_COLLECTION_ID,
-  APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID,
-} from '@env';
+import { APPWRITE_DATABASE_ID } from '@env';
+import { throwIfUnconfigured } from './appwriteIds';
 import { isUnauthorizedError } from './errorHandler';
 import { showAppwriteError } from './notifications';
 
@@ -72,12 +69,11 @@ class AccessCodeService {
     if (!APPWRITE_DATABASE_ID) {
       throw new Error('APPWRITE_DATABASE_ID is not configured. Please check your .env file.');
     }
-    if (!APPWRITE_ACCESS_CODES_COLLECTION_ID) {
-      throw new Error('APPWRITE_ACCESS_CODES_COLLECTION_ID is not configured. Please check your .env file.');
-    }
-    if (!APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID) {
-      throw new Error('APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID is not configured. Please check your .env file.');
-    }
+    throwIfUnconfigured('APPWRITE_ACCESS_CODES_COLLECTION_ID', appwriteConfig.accessCodesCollectionId);
+    throwIfUnconfigured(
+      'APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID',
+      appwriteConfig.accessCodeRedemptionsCollectionId
+    );
   }
 
   async getAccessCodeByCode(code: string): Promise<AccessCode | null> {
@@ -86,7 +82,7 @@ class AccessCodeService {
 
       const response = await tablesDB.listRows({
         databaseId: APPWRITE_DATABASE_ID,
-        tableId: APPWRITE_ACCESS_CODES_COLLECTION_ID,
+        tableId: appwriteConfig.accessCodesCollectionId,
         queries: [Query.equal('code', code)],
       });
 
@@ -145,11 +141,10 @@ class AccessCodeService {
   // redeem on someone else's behalf.
   async redeemAccessCode(rawCode: string): Promise<{ accessExpiresAt: string | null }> {
     try {
-      if (!appwriteConfig.accessCodeRedemptionFunctionId) {
-        throw new Error(
-          'APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID is not configured. Please check your .env file.'
-        );
-      }
+      throwIfUnconfigured(
+        'APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID',
+        appwriteConfig.accessCodeRedemptionFunctionId
+      );
 
       const { jwt } = await account.createJWT();
 
@@ -189,7 +184,7 @@ class AccessCodeService {
 
       const response = await tablesDB.listRows({
         databaseId: APPWRITE_DATABASE_ID,
-        tableId: APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID,
+        tableId: appwriteConfig.accessCodeRedemptionsCollectionId,
         queries: [
           Query.equal('userId', userId),
           Query.equal('status', 'active'),
