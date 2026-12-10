@@ -4,7 +4,7 @@
         {
             "$id": "invitation-access",
             "name": "invitation-access",
-            "runtime": "node-20.0",
+            "runtime": "node-22",
             "entrypoint": "src/main.js",
             "commands": "npm install",
             "path": "functions/invitation-access",
