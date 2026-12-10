@@ -49,6 +49,12 @@ import { shouldShowPostOnboardingPaywallGate } from '../utils/subscriptionAccess
 import { isContentRoute, resolveContentDeepLink } from '../utils/contentRouteGate';
 import { useSharedAccessStore } from '../store/sharedAccessStore';
 import { useAdminAccessStore } from '../store/adminAccessStore';
+import { usePendingInviteStore } from '../store/pendingInvite.store';
+import {
+  decideInviteLink,
+  routeAfterAuthenticatedInvite,
+  shouldHoldPaywallForInviteConfirm,
+} from './inviteLink';
 
 const Tab = createBottomTabNavigator();
 const Drawer = createDrawerNavigator();
@@ -383,7 +389,6 @@ const linking = {
       [ScreenNames.SIGN_IN]: 'signin',
       [ScreenNames.SIGN_UP]: 'signup',
       [ScreenNames.FORGOT_PASSWORD]: 'forgot-password',
-      [ScreenNames.INVITE]: 'invite',
       [ScreenNames.HOME_TABS]: {
         path: 'home',
         screens: {
@@ -437,12 +442,26 @@ function getPathFromUrl(url: string): string {
   }
 }
 
+function rememberInviteDecision(urlOrPath: string) {
+  const invite = decideInviteLink(urlOrPath);
+  if (invite.screen === 'redeem') {
+    usePendingInviteStore.getState().setIncomingToken(invite.token);
+  } else if (invite.screen === 'inviter') {
+    usePendingInviteStore.getState().clearIncomingToken();
+  }
+}
+
 function getRouteFromDeepLink(url: string): { name: ScreenNames; params?: Record<string, string> } | null {
   const path = getPathFromUrl(url);
   const params = getParamsFromUrl(url);
+  const invite = decideInviteLink(url);
 
-  if (path === 'invite') {
-    return { name: ScreenNames.INVITE, params };
+  if (invite.screen === 'redeem') {
+    return { name: ScreenNames.REDEEM_INVITE_CODE, params: { token: invite.token } };
+  }
+
+  if (invite.screen === 'inviter') {
+    return { name: ScreenNames.INVITE };
   }
 
   if (path === 'reset-password' || path === 'create-new-password') {
@@ -475,6 +494,7 @@ export function Navigation(props?: any) {
   const pendingDeepLinkRouteRef = useRef<{ name: ScreenNames; params?: Record<string, string> } | null>(null);
 
   const navigateToDeepLinkRoute = React.useCallback((url: string) => {
+    rememberInviteDecision(url);
     const route = getRouteFromDeepLink(url);
     if (!route) return false;
 
@@ -540,6 +560,21 @@ export function Navigation(props?: any) {
     return {
       ...linking,
       getStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
+        const invite = decideInviteLink(path);
+        if (invite.screen === 'redeem') {
+          rememberInviteDecision(path);
+          return {
+            index: 0,
+            routes: [{ name: ScreenNames.REDEEM_INVITE_CODE, params: { token: invite.token } }],
+          };
+        }
+        if (invite.screen === 'inviter') {
+          rememberInviteDecision(path);
+          return {
+            index: 0,
+            routes: [{ name: ScreenNames.INVITE }],
+          };
+        }
         const decision = resolveContentDeepLink({
           path,
           isSubscribed: useSubscriptionStore.getState().isSubscribed,
@@ -565,7 +600,32 @@ export function Navigation(props?: any) {
   // Rehydrate onboarding stack history on cold start / relaunch.
   // Without this, resuming directly to a deep onboarding screen creates a stack
   // with no previous routes, so iOS back/gesture can't navigate.
+  const incomingToken = usePendingInviteStore((s) => s.incomingToken);
+
   useEffect(() => {
+    const sendToRedeem = () => {
+      const token = usePendingInviteStore.getState().incomingToken;
+      if (!navigationRef.isReady() || !token) return;
+      if (routeAfterAuthenticatedInvite({
+        isAuthenticated: useAuthStore.getState().isAuthenticated,
+        incomingToken: token,
+        currentRoute: navigationRef.getCurrentRoute()?.name,
+      }) !== 'redeem') {
+        return;
+      }
+      navigationRef.reset({
+        index: 0,
+        routes: [{ name: ScreenNames.REDEEM_INVITE_CODE as any, params: { token } }],
+      } as any);
+    };
+
+    sendToRedeem();
+    const unsubscribe = navigationRef.addListener('state', sendToRedeem);
+    return () => unsubscribe();
+  }, [isAuthenticated, incomingToken, navigationRef]);
+
+  useEffect(() => {
+    if (usePendingInviteStore.getState().incomingToken) return;
     if (pendingDeepLinkRouteRef.current) return;
     if (!onboardingResetState) return;
     if (!navigationRef.isReady()) return;
@@ -611,6 +671,9 @@ export function Navigation(props?: any) {
       if (!navigationRef.isReady()) return;
 
       const currentRouteName = navigationRef.getCurrentRoute()?.name;
+      if (shouldHoldPaywallForInviteConfirm(currentRouteName, usePendingInviteStore.getState().incomingToken)) {
+        return;
+      }
       const access = {
         isSubscribed,
         isSharedAccessActive,
@@ -694,6 +757,18 @@ export function Navigation(props?: any) {
           navigationRef.reset({
             index: 0,
             routes: [{ name: route.name as any, params: route.params }],
+          } as any);
+          return;
+        }
+        const token = usePendingInviteStore.getState().incomingToken;
+        if (routeAfterAuthenticatedInvite({
+          isAuthenticated: useAuthStore.getState().isAuthenticated,
+          incomingToken: token,
+          currentRoute: navigationRef.getCurrentRoute()?.name,
+        }) === 'redeem' && token) {
+          navigationRef.reset({
+            index: 0,
+            routes: [{ name: ScreenNames.REDEEM_INVITE_CODE as any, params: { token } }],
           } as any);
         }
       }}

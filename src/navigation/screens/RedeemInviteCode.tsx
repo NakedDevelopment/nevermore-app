@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -10,14 +10,25 @@ import {
   ImageBackground,
   ScrollView,
 } from 'react-native';
+import { RouteProp, useRoute } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ArrowLeftIcon from '../../assets/icons/arrow-left';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
-import { useAppNavigation } from '../../hooks/useAppNavigation';
+import { ScreenNames } from '../../constants/ScreenNames';
+import { RootStackParamList, useAppNavigation } from '../../hooks/useAppNavigation';
 import { codeRedemptionService } from '../../services/codeRedemption.service';
+import { invitationService } from '../../services/invitation.service';
+import { showSuccessNotification } from '../../services/notifications';
 import { reportUnconfiguredCodeCheck } from '../../services/unconfiguredCodeCheck';
+import { useAdminAccessStore } from '../../store/adminAccessStore';
+import { useAuthStore } from '../../store/authStore';
+import { useOnboardingStore } from '../../store/onboardingStore';
 import { usePendingInviteStore } from '../../store/pendingInvite.store';
+import { useSharedAccessStore } from '../../store/sharedAccessStore';
+import { useSubscriptionStore } from '../../store/subscriptionStore';
+import { shouldShowPostOnboardingPaywallGate } from '../../utils/subscriptionAccess';
+import { inviteTokenFieldState, resolveInviteToken } from '../inviteLink';
 
 // Entry point for someone who received either a subscriber's shared-access
 // invitation or an administrator-issued access code (pilot/research/bulk/
@@ -50,11 +61,143 @@ const GENERIC_ERROR_MESSAGES: Record<string, string> = {
   rate_limited: 'Too many attempts. Please wait a few minutes and try again.',
 };
 
+function messageForReason(kind: 'invitation' | 'access_code' | null, reason: string): string {
+  const messages = kind === 'invitation'
+    ? INVITATION_ERROR_MESSAGES
+    : kind === 'access_code'
+      ? ACCESS_CODE_ERROR_MESSAGES
+      : GENERIC_ERROR_MESSAGES;
+  return (messages as Record<string, string>)[reason] || GENERIC_ERROR_MESSAGES.not_found;
+}
+
 export function RedeemInviteCode() {
-  const { goBack, navigateToSignUp, navigateToSignIn } = useAppNavigation();
+  const route = useRoute<RouteProp<RootStackParamList, ScreenNames.REDEEM_INVITE_CODE>>();
+  const tokenParam = route.params?.token;
+  const {
+    goBack,
+    canGoBack,
+    navigateToWelcome,
+    navigateToSignUp,
+    navigateToSignIn,
+    navigateToPermission,
+    navigateToHome,
+    navigateToTrialExpired,
+  } = useAppNavigation();
   const [code, setCode] = useState('');
   const [isChecking, setIsChecking] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    const token = (tokenParam ?? usePendingInviteStore.getState().incomingToken ?? '').trim();
+    if (!token) return;
+
+    let cancelled = false;
+    setIsChecking(true);
+    (async () => {
+      try {
+        const resolution = await resolveInviteToken(token, {
+          classifyCode: (value) => codeRedemptionService.classifyCode(value),
+          getInvitationByToken: (value) => invitationService.getInvitationByToken(value),
+        });
+        if (cancelled) return;
+        const field = inviteTokenFieldState(resolution);
+        if (field.errorReason) {
+          usePendingInviteStore.getState().clearIncomingToken();
+          setCode('');
+          setErrorMessage(messageForReason(field.errorKind, field.errorReason));
+          return;
+        }
+        usePendingInviteStore.getState().setIncomingToken(token);
+        setCode(field.code);
+        setErrorMessage('');
+      } catch (error) {
+        if (cancelled) return;
+        reportUnconfiguredCodeCheck(error);
+        usePendingInviteStore.getState().clearIncomingToken();
+        setCode('');
+        setErrorMessage('Something went wrong checking that code. Please try again.');
+      } finally {
+        if (!cancelled) setIsChecking(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [tokenParam]);
+
+  const leaveToAuth = (destination: 'sign-up' | 'sign-in') => {
+    if (destination === 'sign-in') {
+      navigateToSignIn();
+      return;
+    }
+    navigateToSignUp();
+  };
+
+  const confirmIncomingCode = async () => {
+    if (!code.trim()) {
+      setErrorMessage(GENERIC_ERROR_MESSAGES.invalid);
+      return;
+    }
+    const userId = useAuthStore.getState().user?.$id;
+    if (!userId) {
+      leaveToAuth('sign-up');
+      return;
+    }
+
+    setErrorMessage('');
+    setIsChecking(true);
+    try {
+      const result = await codeRedemptionService.redeemCode(code, userId);
+      if (!result.ok) {
+        setErrorMessage(messageForReason(result.kind, result.reason));
+        return;
+      }
+
+      if (result.kind === 'invitation') {
+        showSuccessNotification(
+          "You've successfully joined their Nevermore support circle.",
+          'Invitation Accepted'
+        );
+      } else {
+        showSuccessNotification('Your access has been activated.', 'Access Granted');
+      }
+      await useSharedAccessStore.getState().refreshSharedAccess();
+      await useAdminAccessStore.getState().refreshAdminAccess();
+      usePendingInviteStore.getState().clearIncomingToken();
+
+      if (!useOnboardingStore.getState().isOnboardingComplete) {
+        navigateToPermission();
+        return;
+      }
+      const subscription = useSubscriptionStore.getState();
+      if (shouldShowPostOnboardingPaywallGate({
+        isOnboardingComplete: true,
+        isSubscribed: subscription.isSubscribed,
+        isSharedAccessActive: useSharedAccessStore.getState().isSharedAccessActive,
+        isAdminAccessActive: useAdminAccessStore.getState().isAdminAccessActive,
+        entitlementChecked: subscription.entitlementChecked,
+      })) {
+        navigateToTrialExpired();
+        return;
+      }
+      navigateToHome();
+    } catch (error) {
+      reportUnconfiguredCodeCheck(error);
+      setErrorMessage('Something went wrong checking that code. Please try again.');
+    } finally {
+      setIsChecking(false);
+    }
+  };
+
+  const handleBack = () => {
+    usePendingInviteStore.getState().clearIncomingToken();
+    if (canGoBack()) {
+      goBack();
+      return;
+    }
+    navigateToWelcome();
+  };
 
   // Shared by both "Continue" (new account) and "Sign In" (existing
   // account) — either way the code must be validated and stashed before
@@ -95,12 +238,24 @@ export function RedeemInviteCode() {
   };
 
   const handleContinue = async () => {
+    if (usePendingInviteStore.getState().incomingToken) {
+      if (!useAuthStore.getState().isAuthenticated) {
+        leaveToAuth('sign-up');
+        return;
+      }
+      await confirmIncomingCode();
+      return;
+    }
     if (await validateAndStoreCode()) {
       navigateToSignUp();
     }
   };
 
   const handleSignIn = async () => {
+    if (usePendingInviteStore.getState().incomingToken && !useAuthStore.getState().isAuthenticated) {
+      leaveToAuth('sign-in');
+      return;
+    }
     if (await validateAndStoreCode()) {
       navigateToSignIn();
     }
@@ -120,7 +275,7 @@ export function RedeemInviteCode() {
             style={styles.keyboardAvoidingView}
           >
             <View style={styles.header}>
-              <TouchableOpacity onPress={goBack}>
+              <TouchableOpacity onPress={handleBack}>
                 <ArrowLeftIcon />
               </TouchableOpacity>
               <Text style={styles.headerTitle}>Nevermore</Text>
