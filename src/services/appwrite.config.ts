@@ -9,6 +9,7 @@ import {
   APPWRITE_WELCOME_QUOTE_COLLECTION_ID,
   APPWRITE_STORAGE_BUCKET_ID,
   APPWRITE_INVITATION_FUNCTION_ID,
+  APPWRITE_INVITATION_ACCESS_FUNCTION_ID,
   APPWRITE_PASSWORD_RESET_FUNCTION_ID,
   APPWRITE_MAGIC_URL_FUNCTION_ID,
   APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID,
@@ -22,7 +23,7 @@ import {
   REVENUECAT_API_KEY_ANDROID,
   REVENUECAT_API_KEY_IOS,
 } from '@env';
-import { readEnvValue, resolvedAccessCodeIds } from './appwriteIds';
+import { readEnvValue, resolveAppwriteId, resolvedAccessCodeIds } from './appwriteIds';
 
 const accessCodeIds = resolvedAccessCodeIds({
   APPWRITE_ACCESS_CODES_COLLECTION_ID: readEnvValue(
@@ -53,6 +54,13 @@ const appwriteConfig = {
   welcomeQuoteCollectionId: APPWRITE_WELCOME_QUOTE_COLLECTION_ID || '',
   storageBucketId: APPWRITE_STORAGE_BUCKET_ID || '',
   invitationFunctionId: APPWRITE_INVITATION_FUNCTION_ID || '',
+  invitationAccessFunctionId: resolveAppwriteId(
+    'APPWRITE_INVITATION_ACCESS_FUNCTION_ID',
+    readEnvValue(
+      APPWRITE_INVITATION_ACCESS_FUNCTION_ID,
+      'APPWRITE_INVITATION_ACCESS_FUNCTION_ID'
+    )
+  ),
   passwordResetFunctionId: APPWRITE_PASSWORD_RESET_FUNCTION_ID || '',
   magicUrlFunctionId: APPWRITE_MAGIC_URL_FUNCTION_ID || '',
   accessCodeRedemptionFunctionId: accessCodeIds.accessCodeRedemptionFunctionId,

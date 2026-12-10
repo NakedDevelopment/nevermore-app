@@ -1,4 +1,4 @@
-import { ID, Models, Query } from 'react-native-appwrite';
+import { ID, Models, Permission, Query, Role } from 'react-native-appwrite';
 import { tablesDB } from './appwrite.config';
 import { APPWRITE_DATABASE_ID, APPWRITE_USER_PROFILES_COLLECTION_ID } from '@env';
 
@@ -57,6 +57,11 @@ class UserProfileService {
           nickname: nickname || '',
           type: type || 'patient',
         },
+        permissions: [
+          Permission.read(Role.user(auth_id)),
+          Permission.update(Role.user(auth_id)),
+          Permission.delete(Role.user(auth_id)),
+        ],
       });
 
       return profile as unknown as Models.Document;

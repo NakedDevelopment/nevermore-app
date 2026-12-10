@@ -85,9 +85,9 @@ class CodeRedemptionService {
   // Called after the recipient has authenticated (see authStore's pending
   // code redemption). Re-classifies rather than trusting a cached kind, since
   // the code's state can change between validation and account creation.
-  // acceptInvitation()/redeemAccessCode() below read/write with the caller's
-  // own now-authenticated session (or, for access codes, the redeem-access-
-  // code function) — only classification needs the guest-safe function path.
+  // acceptInvitation() runs in the invitation-access function, which checks
+  // the caller's JWT. Access codes still go through redeem-access-code.
+  // Only classification uses the guest validate-redemption-code function.
   async redeemCode(rawCode: string, userId: string): Promise<CodeClassification> {
     const classification = await this.classifyCode(rawCode);
     if (!classification.ok) {

@@ -3,14 +3,12 @@ import { Query } from "appwrite";
 import type { Models } from "appwrite";
 import type { User } from "../types";
 import { showAppwriteError } from "./notifications";
-import { isForbiddenError, isUnauthorizedError } from "./errorHandler";
+import { isUnauthorizedError } from "./errorHandler";
 import { resolveAdminAppwriteId } from "./appwriteIds";
+import { coachEligibilityFromExecution } from "./invitationAccess";
 
 const DATABASE_ID = import.meta.env.VITE_APPWRITE_DATABASE_ID || '';
 const USER_PROFILES_COLLECTION_ID = import.meta.env.VITE_APPWRITE_USER_PROFILES_COLLECTION_ID || 'user_profiles';
-/** Attribute on `user_profiles` that stores the account email (for pre-recovery coach checks). */
-const USER_PROFILE_EMAIL_FIELD =
-  import.meta.env.VITE_USER_PROFILE_EMAIL_FIELD || 'email';
 
 const ADMIN_RECOVERY_EMAIL_NOT_ELIGIBLE_MESSAGE =
   'No admin account was found for this email address.';
@@ -204,29 +202,33 @@ export const signOut = async (): Promise<void> => {
 };
 
 /**
- * When the project allows unauthenticated reads on `user_profiles` (or equivalent),
- * ensure the email belongs to a coach before Appwrite sends a recovery message.
- * If the lookup cannot run (e.g. 401), we skip this gate so recovery still works.
+ * Password recovery runs signed out. user_profiles is create/read(users)
+ * with row security, so a guest list is 401 and this gate used to skip.
+ * The collection also has no email attribute, so filtering profiles by
+ * email could not succeed. coachEmailEligible resolves the Auth user by
+ * email and then that user's profile by auth_id.
+ * The function id falls back to invitation-access, so this build needs no
+ * new env value. If that call cannot be verified, skip the gate so
+ * recovery still works.
  */
 const assertCoachEmailForAdminRecovery = async (
   normalizedEmail: string
 ): Promise<void> => {
-  if (!DATABASE_ID || !USER_PROFILES_COLLECTION_ID) {
+  const functionId = resolveAdminAppwriteId(
+    'VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID',
+    import.meta.env.VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID
+  );
+  if (!functionId) {
     return;
   }
 
   try {
-    const response = await tablesDB.listRows({
-      databaseId: DATABASE_ID,
-      tableId: USER_PROFILES_COLLECTION_ID,
-      queries: [
-        Query.equal(USER_PROFILE_EMAIL_FIELD, normalizedEmail),
-        Query.equal('type', 'coach'),
-        Query.limit(1),
-      ],
+    const execution = await functions.createExecution({
+      functionId,
+      body: JSON.stringify({ action: 'coachEmailEligible', email: normalizedEmail }),
+      async: false,
     });
-
-    if (!response.rows?.length) {
+    if (coachEligibilityFromExecution(execution) === 'ineligible') {
       throw new Error(ADMIN_RECOVERY_EMAIL_NOT_ELIGIBLE_MESSAGE);
     }
   } catch (error: unknown) {
@@ -235,9 +237,6 @@ const assertCoachEmailForAdminRecovery = async (
       error.message === ADMIN_RECOVERY_EMAIL_NOT_ELIGIBLE_MESSAGE
     ) {
       throw error;
-    }
-    if (isUnauthorizedError(error) || isForbiddenError(error)) {
-      return;
     }
     console.warn('Coach email check skipped (could not verify):', error);
   }

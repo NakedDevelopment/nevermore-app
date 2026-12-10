@@ -1,3 +1,22 @@
 {
-    "projectId": "690e3baa001394c27759"
+    "projectId": "690e3baa001394c27759",
+    "functions": [
+        {
+            "$id": "invitation-access",
+            "name": "invitation-access",
+            "runtime": "node-20.0",
+            "entrypoint": "src/main.js",
+            "commands": "npm install",
+            "path": "functions/invitation-access",
+            "execute": ["any"],
+            "enabled": true,
+            "logging": true,
+            "timeout": 15,
+            "scopes": [
+                "rows.read",
+                "rows.write",
+                "users.read"
+            ]
+        }
+    ]
 }

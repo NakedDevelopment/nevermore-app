@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ACCESS_CODE_ID_FALLBACKS,
+  INVITATION_ACCESS_FUNCTION_FALLBACK,
   assertAccessCodeIdsConfigured,
   readEnvValue,
   resolveAppwriteId,
@@ -49,6 +50,19 @@ describe('resolveAppwriteId', () => {
     });
     assert.equal(ids.accessCodesCollectionId, 'from-env');
     assert.equal(ids.validateCodeFunctionId, 'validate-redemption-code');
+  });
+
+  it('falls back to the pinned invitation-access function id', () => {
+    assert.equal(
+      resolveAppwriteId('APPWRITE_INVITATION_ACCESS_FUNCTION_ID', undefined),
+      INVITATION_ACCESS_FUNCTION_FALLBACK
+    );
+    assert.equal(resolveAppwriteId('APPWRITE_INVITATION_ACCESS_FUNCTION_ID', ''), 'invitation-access');
+    assert.equal(resolveAppwriteId('APPWRITE_INVITATION_ACCESS_FUNCTION_ID', null), 'invitation-access');
+    assert.equal(
+      resolveAppwriteId('APPWRITE_INVITATION_ACCESS_FUNCTION_ID', 'from-env'),
+      'from-env'
+    );
   });
 
   it('does not invent fallbacks for other APPWRITE ids', () => {

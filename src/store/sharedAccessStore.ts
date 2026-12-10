@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { invitationService, Invitation } from '../services/invitation.service';
-import { userProfileService } from '../services/userProfile.service';
 import { sharedAccessActiveAfterRefresh } from '../services/subscriptionStatusSync';
 
 type SharedAccessStatus = 'none' | 'active' | 'revoked' | 'upgraded';
@@ -35,17 +34,11 @@ export const useSharedAccessStore = create<SharedAccessState>((set, get) => ({
       }
 
       if (lookup.status === 'active') {
-        const invitation = lookup.invitation;
-        const inviterProfile = await userProfileService.getUserProfileByAuthId(invitation.inviterId);
-        const inviterName = inviterProfile?.nickname?.trim()
-          || inviterProfile?.full_name?.trim()
-          || 'someone who cares about you';
-
         set({
           isSharedAccessActive: true,
           status: 'active',
-          invitation,
-          inviterName,
+          invitation: lookup.invitation,
+          inviterName: lookup.inviterName,
           isLoading: false,
         });
         return;

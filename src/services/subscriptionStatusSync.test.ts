@@ -127,6 +127,15 @@ describe('subscription status write is wired off the confirmed probe', () => {
     assert.match(refreshBody, /resolveSharedAccessForCurrentUser/);
     assert.match(refreshBody, /lookup\.status === 'unavailable'/);
     assert.match(refreshBody, /sharedAccessActiveAfterRefresh\(get\(\)\.isSharedAccessActive, 'unavailable'\)/);
-    assert.match(invitation, /storedSubscriptionBlocksSharedAccess\(inviterProfile\.subscription_status\)/);
+    const shareLogic = fs.readFileSync(
+      path.join(root, 'functions/invitation-access/src/logic.js'),
+      'utf8'
+    );
+    assert.match(shareLogic, /subscription_status === 'inactive'/);
+    assert.match(shareLogic, /readFailed \|\| !isRecord\(profile\)/);
+    assert.match(invitation, /shareDecisionFromExecution/);
+    assert.doesNotMatch(invitation, /getUserProfileByAuthId\(invitation\.inviterId\)/);
+    assert.doesNotMatch(refreshBody, /getUserProfileByAuthId/);
+    assert.match(refreshBody, /lookup\.inviterName/);
   });
 });
