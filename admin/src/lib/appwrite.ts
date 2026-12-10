@@ -1,8 +1,14 @@
 import { Client, Account, TablesDB, Storage, Functions } from "appwrite";
+import { resolveAdminAppwriteId } from "./appwriteIds";
 
 const client = new Client()
     .setEndpoint(import.meta.env.VITE_APPWRITE_ENDPOINT)
-    .setProject(import.meta.env.VITE_APPWRITE_PROJECT_ID);
+    .setProject(
+        resolveAdminAppwriteId(
+            "VITE_APPWRITE_PROJECT_ID",
+            import.meta.env.VITE_APPWRITE_PROJECT_ID
+        )
+    );
 
 const account = new Account(client);
 const tablesDB = new TablesDB(client);
