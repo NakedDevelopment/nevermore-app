@@ -1,5 +1,6 @@
 import { functions } from './appwrite.config';
 import appwriteConfig from './appwrite.config';
+import { throwIfUnconfigured } from './appwriteIds';
 import { invitationService, InvitationValidationReason } from './invitation.service';
 import { accessCodeService, AccessCodeValidationReason } from './accessCode.service';
 
@@ -34,11 +35,7 @@ class CodeRedemptionService {
       return { ok: false, kind: null, reason: 'invalid' };
     }
 
-    if (!appwriteConfig.validateCodeFunctionId) {
-      throw new Error(
-        'APPWRITE_VALIDATE_CODE_FUNCTION_ID is not configured. Please check your .env file.'
-      );
-    }
+    throwIfUnconfigured('APPWRITE_VALIDATE_CODE_FUNCTION_ID', appwriteConfig.validateCodeFunctionId);
 
     const execution = await functions.createExecution({
       functionId: appwriteConfig.validateCodeFunctionId,

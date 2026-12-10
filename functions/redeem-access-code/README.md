@@ -22,12 +22,44 @@ No API key variable is needed — see the scopes note above. `APPWRITE_FUNCTION_
 
 ## Request payload
 
+Redeem (`action` omitted):
+
 ```json
 {
   "code": "AAC-7H4K92",
   "jwt": "<short-lived JWT from account.createJWT() on the client>"
 }
 ```
+
+Read-only access check (no code). Returns the caller's active grant only when the redemption row was signed by this function. A row the user inserted themselves does not match.
+
+```json
+{ "action": "check", "jwt": "<short-lived JWT>" }
+```
+
+Confirmed grant:
+
+```json
+{
+  "success": true,
+  "serverConfirmed": true,
+  "active": true,
+  "codeId": "...",
+  "code": "AAC-7H4K92",
+  "userId": "...",
+  "redeemedAt": "...",
+  "accessExpiresAt": null,
+  "status": "active"
+}
+```
+
+No grant: `{ "success": true, "serverConfirmed": true, "active": false }`.
+
+The redemption row's `code` column stores `v1.` plus the HMAC (67 characters), not the human code. The human code stays on the `access_codes` row. Redeploy this function before the app's access check can succeed; until then the app fails closed for admin access only.
+
+## Redeploy
+
+This file changed the write format and added `action: "check"`. Deploy the function from the console or your usual Appwrite deploy. This repository does not deploy it.
 
 ## Response
 

@@ -13,6 +13,8 @@ import {
   APPWRITE_MAGIC_URL_FUNCTION_ID,
   APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID,
   APPWRITE_VALIDATE_CODE_FUNCTION_ID,
+  APPWRITE_ACCESS_CODES_COLLECTION_ID,
+  APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID,
   APPWRITE_PLATFORM,
   IAP_PRODUCT_ID_MONTHLY,
   IAP_PRODUCT_ID_YEARLY,
@@ -20,6 +22,26 @@ import {
   REVENUECAT_API_KEY_ANDROID,
   REVENUECAT_API_KEY_IOS,
 } from '@env';
+import { readEnvValue, resolvedAccessCodeIds } from './appwriteIds';
+
+const accessCodeIds = resolvedAccessCodeIds({
+  APPWRITE_ACCESS_CODES_COLLECTION_ID: readEnvValue(
+    APPWRITE_ACCESS_CODES_COLLECTION_ID,
+    'APPWRITE_ACCESS_CODES_COLLECTION_ID'
+  ),
+  APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID: readEnvValue(
+    APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID,
+    'APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID'
+  ),
+  APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID: readEnvValue(
+    APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID,
+    'APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID'
+  ),
+  APPWRITE_VALIDATE_CODE_FUNCTION_ID: readEnvValue(
+    APPWRITE_VALIDATE_CODE_FUNCTION_ID,
+    'APPWRITE_VALIDATE_CODE_FUNCTION_ID'
+  ),
+});
 
 const appwriteConfig = {
   endpoint: APPWRITE_ENDPOINT || '',
@@ -33,8 +55,10 @@ const appwriteConfig = {
   invitationFunctionId: APPWRITE_INVITATION_FUNCTION_ID || '',
   passwordResetFunctionId: APPWRITE_PASSWORD_RESET_FUNCTION_ID || '',
   magicUrlFunctionId: APPWRITE_MAGIC_URL_FUNCTION_ID || '',
-  accessCodeRedemptionFunctionId: APPWRITE_ACCESS_CODE_REDEMPTION_FUNCTION_ID || '',
-  validateCodeFunctionId: APPWRITE_VALIDATE_CODE_FUNCTION_ID || '',
+  accessCodeRedemptionFunctionId: accessCodeIds.accessCodeRedemptionFunctionId,
+  validateCodeFunctionId: accessCodeIds.validateCodeFunctionId,
+  accessCodesCollectionId: accessCodeIds.accessCodesCollectionId,
+  accessCodeRedemptionsCollectionId: accessCodeIds.accessCodeRedemptionsCollectionId,
   platform: APPWRITE_PLATFORM || '',
   iapProductIdMonthly: IAP_PRODUCT_ID_MONTHLY || '',
   iapProductIdYearly: IAP_PRODUCT_ID_YEARLY || '',
