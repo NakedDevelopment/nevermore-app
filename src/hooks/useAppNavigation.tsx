@@ -8,6 +8,7 @@ export type RootStackParamList = {
   [ScreenNames.SIGN_UP]: undefined;
   [ScreenNames.REDEEM_INVITE_CODE]: {
     token?: string;
+    attempt?: string;
   } | undefined;
   [ScreenNames.FORGOT_PASSWORD]: undefined;
   [ScreenNames.CREATE_NEW_PASSWORD]: {

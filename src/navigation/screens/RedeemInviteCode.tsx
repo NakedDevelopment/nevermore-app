@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   View,
   Text,
   TouchableOpacity,
@@ -10,7 +11,7 @@ import {
   ImageBackground,
   ScrollView,
 } from 'react-native';
-import { RouteProp, useRoute } from '@react-navigation/native';
+import { RouteProp, useIsFocused, useRoute } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ArrowLeftIcon from '../../assets/icons/arrow-left';
 import { Button } from '../../components/Button';
@@ -28,7 +29,15 @@ import { usePendingInviteStore } from '../../store/pendingInvite.store';
 import { useSharedAccessStore } from '../../store/sharedAccessStore';
 import { useSubscriptionStore } from '../../store/subscriptionStore';
 import { shouldShowPostOnboardingPaywallGate } from '../../utils/subscriptionAccess';
-import { inviteTokenFieldState, resolveInviteToken } from '../inviteLink';
+import {
+  INVITE_CHECK_FAILED_MESSAGE,
+  InviteCheckPresentation,
+  continueShouldRecheck,
+  inviteCheckEffectKey,
+  presentInviteCheck,
+  resolveInviteTokenWithRetry,
+  shouldRerunInviteCheck,
+} from '../inviteLink';
 
 // Entry point for someone who received either a subscriber's shared-access
 // invitation or an administrator-issued access code (pilot/research/bulk/
@@ -73,6 +82,9 @@ function messageForReason(kind: 'invitation' | 'access_code' | null, reason: str
 export function RedeemInviteCode() {
   const route = useRoute<RouteProp<RootStackParamList, ScreenNames.REDEEM_INVITE_CODE>>();
   const tokenParam = route.params?.token;
+  const attemptParam = route.params?.attempt;
+  const checkKey = inviteCheckEffectKey(tokenParam, attemptParam);
+  const isFocused = useIsFocused();
   const {
     goBack,
     canGoBack,
@@ -86,44 +98,80 @@ export function RedeemInviteCode() {
   const [code, setCode] = useState('');
   const [isChecking, setIsChecking] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [checkFailed, setCheckFailed] = useState(false);
+  const checkFailedRef = useRef(false);
+  const isFocusedRef = useRef(isFocused);
+  const runIdRef = useRef(0);
+  isFocusedRef.current = isFocused;
+
+  const applyPresentation = (presentation: InviteCheckPresentation) => {
+    if (presentation.incomingToken) {
+      usePendingInviteStore.getState().setIncomingToken(presentation.incomingToken);
+    } else {
+      usePendingInviteStore.getState().clearIncomingToken();
+    }
+    setCode(presentation.code);
+    setCheckFailed(presentation.checkFailed);
+    checkFailedRef.current = presentation.checkFailed;
+    if (presentation.checkFailed) {
+      setErrorMessage(INVITE_CHECK_FAILED_MESSAGE);
+      return;
+    }
+    setErrorMessage(
+      presentation.errorReason
+        ? messageForReason(presentation.errorKind, presentation.errorReason)
+        : ''
+    );
+  };
+
+  const runCheckRef = useRef<(token: string) => Promise<InviteCheckPresentation | null>>(
+    async () => null
+  );
+
+  runCheckRef.current = async (token: string) => {
+    const runId = ++runIdRef.current;
+    setIsChecking(true);
+    try {
+      const outcome = await resolveInviteTokenWithRetry(token, {
+        classifyCode: (value) => codeRedemptionService.classifyCode(value),
+        getInvitationByToken: (value) => invitationService.getInvitationByToken(value),
+        shouldAbort: () => runId !== runIdRef.current,
+      });
+      if (runId !== runIdRef.current || outcome.status === 'aborted') return null;
+      if (outcome.status === 'thrown') {
+        reportUnconfiguredCodeCheck(outcome.error);
+      }
+      const presentation = presentInviteCheck(token, outcome);
+      applyPresentation(presentation);
+      return presentation;
+    } finally {
+      if (runId === runIdRef.current) setIsChecking(false);
+    }
+  };
 
   useEffect(() => {
     const token = (tokenParam ?? usePendingInviteStore.getState().incomingToken ?? '').trim();
-    if (!token) return;
-
-    let cancelled = false;
-    setIsChecking(true);
-    (async () => {
-      try {
-        const resolution = await resolveInviteToken(token, {
-          classifyCode: (value) => codeRedemptionService.classifyCode(value),
-          getInvitationByToken: (value) => invitationService.getInvitationByToken(value),
-        });
-        if (cancelled) return;
-        const field = inviteTokenFieldState(resolution);
-        if (field.errorReason) {
-          usePendingInviteStore.getState().clearIncomingToken();
-          setCode('');
-          setErrorMessage(messageForReason(field.errorKind, field.errorReason));
-          return;
-        }
-        usePendingInviteStore.getState().setIncomingToken(token);
-        setCode(field.code);
-        setErrorMessage('');
-      } catch (error) {
-        if (cancelled) return;
-        reportUnconfiguredCodeCheck(error);
-        usePendingInviteStore.getState().clearIncomingToken();
-        setCode('');
-        setErrorMessage('Something went wrong checking that code. Please try again.');
-      } finally {
-        if (!cancelled) setIsChecking(false);
-      }
-    })();
-
+    if (!token) return undefined;
+    void runCheckRef.current(token);
     return () => {
-      cancelled = true;
+      runIdRef.current += 1;
     };
+  }, [checkKey, tokenParam]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      const token = (tokenParam ?? usePendingInviteStore.getState().incomingToken ?? '').trim();
+      if (!shouldRerunInviteCheck({
+        appState: nextAppState,
+        checkFailed: checkFailedRef.current,
+        token,
+        isFocused: isFocusedRef.current,
+      })) {
+        return;
+      }
+      void runCheckRef.current(token);
+    });
+    return () => subscription.remove();
   }, [tokenParam]);
 
   const leaveToAuth = (destination: 'sign-up' | 'sign-in') => {
@@ -134,8 +182,8 @@ export function RedeemInviteCode() {
     navigateToSignUp();
   };
 
-  const confirmIncomingCode = async () => {
-    if (!code.trim()) {
+  const confirmIncomingCode = async (codeToConfirm: string = code) => {
+    if (!codeToConfirm.trim()) {
       setErrorMessage(GENERIC_ERROR_MESSAGES.invalid);
       return;
     }
@@ -148,7 +196,7 @@ export function RedeemInviteCode() {
     setErrorMessage('');
     setIsChecking(true);
     try {
-      const result = await codeRedemptionService.redeemCode(code, userId);
+      const result = await codeRedemptionService.redeemCode(codeToConfirm, userId);
       if (!result.ok) {
         setErrorMessage(messageForReason(result.kind, result.reason));
         return;
@@ -184,7 +232,7 @@ export function RedeemInviteCode() {
       navigateToHome();
     } catch (error) {
       reportUnconfiguredCodeCheck(error);
-      setErrorMessage('Something went wrong checking that code. Please try again.');
+      setErrorMessage(INVITE_CHECK_FAILED_MESSAGE);
     } finally {
       setIsChecking(false);
     }
@@ -230,7 +278,7 @@ export function RedeemInviteCode() {
       return true;
     } catch (error) {
       reportUnconfiguredCodeCheck(error);
-      setErrorMessage('Something went wrong checking that code. Please try again.');
+      setErrorMessage(INVITE_CHECK_FAILED_MESSAGE);
       return false;
     } finally {
       setIsChecking(false);
@@ -238,6 +286,19 @@ export function RedeemInviteCode() {
   };
 
   const handleContinue = async () => {
+    const storedToken = (tokenParam ?? usePendingInviteStore.getState().incomingToken ?? '').trim();
+    if (continueShouldRecheck(checkFailed, storedToken, code)) {
+      const presentation = await runCheckRef.current(storedToken);
+      if (!presentation || presentation.checkFailed || presentation.errorReason || !presentation.code) {
+        return;
+      }
+      if (!useAuthStore.getState().isAuthenticated) {
+        leaveToAuth('sign-up');
+        return;
+      }
+      await confirmIncomingCode(presentation.code);
+      return;
+    }
     if (usePendingInviteStore.getState().incomingToken) {
       if (!useAuthStore.getState().isAuthenticated) {
         leaveToAuth('sign-up');
@@ -299,7 +360,15 @@ export function RedeemInviteCode() {
                 label="Invitation Code"
                 placeholder="NM-7X4K92"
                 value={code}
-                onChangeText={(value) => setCode(value.toUpperCase())}
+                onChangeText={(value) => {
+                  const next = value.toUpperCase();
+                  setCode(next);
+                  const token = (tokenParam ?? usePendingInviteStore.getState().incomingToken ?? '').trim();
+                  if (checkFailedRef.current && !continueShouldRecheck(true, token, next)) {
+                    setCheckFailed(false);
+                    checkFailedRef.current = false;
+                  }
+                }}
                 autoCapitalize="characters"
                 autoCorrect={false}
                 state={errorMessage ? 'error' : 'default'}
