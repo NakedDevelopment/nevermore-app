@@ -77,7 +77,12 @@ describe('notification opt-in screen wiring', () => {
     assert.equal(notNow.includes('syncDailyPushScheduleFromState'), false);
     assert.match(notNow, /cancelScheduledDailyPushes/);
     assert.match(notNow, /finishToHome\(\)/);
-    assert.match(screen, /title="Not now"/);
-    assert.match(screen, /Turn on notifications/);
+    assert.match(screen, /Not now/);
+    assert.match(screen, /Yes, remind me/);
+    assert.match(screen, /A LITTLE NUDGE/);
+    assert.match(screen, /NOT A LECTURE/);
+    assert.equal(screen.includes('copyScrim'), false);
+    assert.equal(screen.includes('variant="secondary"'), false);
+    assert.equal(screen.includes('Turn on notifications'), false);
   });
 });
