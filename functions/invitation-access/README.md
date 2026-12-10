@@ -13,7 +13,7 @@ Actions:
 
 ## Deployment
 
-1. In the Appwrite Console, create a function from this folder (`functions/invitation-access`), runtime Node.js 18+ or 20+, entrypoint `src/main.js`.
+1. In the Appwrite Console, create a function from this folder (`functions/invitation-access`), runtime node-22, entrypoint `src/main.js`.
 2. Set execute permission to Any. Lookup and the admin recovery check run before the caller has a session. Accept and the share check still require a valid JWT inside the function.
 3. The scopes are already in `appwrite.config.json`: `rows.read`, `rows.write`, and `users.read`. On Appwrite Cloud the dynamic key in `x-appwrite-key` is what the outbound call uses, and those scopes are its permissions.
 4. No custom variables are required. Optional overrides are listed below. The client and admin fall back to the function `$id` `invitation-access`, so they do not need a new env value.
