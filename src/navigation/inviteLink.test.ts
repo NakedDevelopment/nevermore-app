@@ -7,13 +7,21 @@ import { ScreenNames } from '../constants/ScreenNames';
 import { resolveContentDeepLink } from '../utils/contentRouteGate';
 import { usePendingInviteStore } from '../store/pendingInvite.store';
 import {
+  INVITE_CHECK_MAX_ATTEMPTS,
+  INVITE_CHECK_RETRY_DELAYS_MS,
+  continueShouldRecheck,
   decideInviteLink,
   invitationStatusReason,
+  inviteCheckEffectKey,
   inviteTokenFieldState,
   isInvitationCodeToken,
+  presentInviteCheck,
   resolveInviteToken,
+  resolveInviteTokenWithRetry,
   routeAfterAuthenticatedInvite,
   shouldHoldPaywallForInviteConfirm,
+  shouldRerunInviteCheck,
+  withInviteLinkAttempt,
 } from './inviteLink';
 
 const HOSTS = [
@@ -97,9 +105,14 @@ describe('decideInviteLink', () => {
       path.join(process.cwd(), 'src/navigation/screens/RedeemInviteCode.tsx'),
       'utf8'
     );
-    const resolveEffect = screen.slice(screen.indexOf('useEffect(() => {'), screen.indexOf('const leaveToAuth'));
-    assert.match(resolveEffect, /resolveInviteToken/);
+    const resolveEffect = screen.slice(screen.indexOf('const runCheckRef'), screen.indexOf('const leaveToAuth'));
+    assert.match(resolveEffect, /resolveInviteTokenWithRetry/);
+    assert.match(resolveEffect, /inviteCheckEffectKey|checkKey/);
+    assert.match(resolveEffect, /shouldRerunInviteCheck/);
+    assert.match(resolveEffect, /AppState/);
     assert.doesNotMatch(resolveEffect, /redeemCode/);
+    const navigator = fs.readFileSync(path.join(process.cwd(), 'src/navigation/index.tsx'), 'utf8');
+    assert.equal(navigator.match(/withInviteLinkAttempt\(invite\.token\)/g)?.length, 2);
     assert.match(screen, /confirmIncomingCode/);
     assert.match(screen, /codeRedemptionService\.redeemCode/);
     assert.ok(DEEP_LINK_PREFIXES.includes('nevermoreapp://'));
@@ -260,5 +273,201 @@ describe('pending invite link token', () => {
     assert.equal(shouldHoldPaywallForInviteConfirm(ScreenNames.REDEEM_INVITE_CODE, 'legacy-token'), true);
     assert.equal(shouldHoldPaywallForInviteConfirm(ScreenNames.REDEEM_INVITE_CODE, null), false);
     assert.equal(shouldHoldPaywallForInviteConfirm(ScreenNames.HOME_TABS, 'legacy-token'), false);
+  });
+});
+
+describe('resolveInviteTokenWithRetry', () => {
+  it('retries a thrown check with the short backoff and then prefills', async () => {
+    const delays: number[] = [];
+    let calls = 0;
+    const outcome = await resolveInviteTokenWithRetry('nm-7x4k92', {
+      classifyCode: async () => {
+        calls += 1;
+        if (calls < INVITE_CHECK_MAX_ATTEMPTS) {
+          throw new Error('network');
+        }
+        return { ok: true, kind: 'invitation', code: 'NM-7X4K92' };
+      },
+      getInvitationByToken: async () => {
+        throw new Error('lookup should not run for a code token');
+      },
+      delay: async (ms) => {
+        delays.push(ms);
+      },
+    });
+    assert.equal(calls, 3);
+    assert.deepEqual(delays, [...INVITE_CHECK_RETRY_DELAYS_MS]);
+    assert.deepEqual(outcome, {
+      status: 'resolved',
+      resolution: { status: 'prefill', code: 'NM-7X4K92' },
+    });
+  });
+
+  it('stops after the last thrown attempt and does not treat that as an answer', async () => {
+    const delays: number[] = [];
+    let calls = 0;
+    const outcome = await resolveInviteTokenWithRetry('legacy-token', {
+      classifyCode: async () => {
+        throw new Error('classify should not run');
+      },
+      getInvitationByToken: async () => {
+        calls += 1;
+        throw new Error('offline');
+      },
+      delay: async (ms) => {
+        delays.push(ms);
+      },
+    });
+    assert.equal(calls, INVITE_CHECK_MAX_ATTEMPTS);
+    assert.deepEqual(delays, [...INVITE_CHECK_RETRY_DELAYS_MS]);
+    assert.equal(outcome.status, 'thrown');
+    if (outcome.status === 'thrown') {
+      assert.equal(outcome.attempts, INVITE_CHECK_MAX_ATTEMPTS);
+      assert.equal(outcome.error instanceof Error && outcome.error.message, 'offline');
+    }
+  });
+
+  it('does not retry not_found, expired, accepted, or revoked', async () => {
+    for (const reason of ['not_found', 'expired', 'accepted', 'revoked'] as const) {
+      const delays: number[] = [];
+      let calls = 0;
+      const outcome = await resolveInviteTokenWithRetry('NM-7X4K92', {
+        classifyCode: async () => {
+          calls += 1;
+          return { ok: false, kind: 'invitation', reason };
+        },
+        getInvitationByToken: async () => {
+          throw new Error('lookup should not run');
+        },
+        delay: async (ms) => {
+          delays.push(ms);
+        },
+      });
+      assert.equal(calls, 1, reason);
+      assert.deepEqual(delays, [], reason);
+      assert.equal(outcome.status, 'resolved');
+      if (outcome.status === 'resolved') {
+        assert.deepEqual(presentInviteCheck('NM-7X4K92', outcome), {
+          code: '',
+          errorKind: 'invitation',
+          errorReason: reason,
+          incomingToken: null,
+          checkFailed: false,
+        });
+      }
+    }
+  });
+
+  it('aborts before the next wait when the screen has moved on', async () => {
+    let calls = 0;
+    const delays: number[] = [];
+    const outcome = await resolveInviteTokenWithRetry('NM-7X4K92', {
+      classifyCode: async () => {
+        calls += 1;
+        throw new Error('network');
+      },
+      getInvitationByToken: async () => null,
+      delay: async (ms) => {
+        delays.push(ms);
+      },
+      shouldAbort: () => calls >= 1,
+    });
+    assert.equal(calls, 1);
+    assert.deepEqual(delays, []);
+    assert.deepEqual(outcome, { status: 'aborted', attempts: 1 });
+  });
+});
+
+describe('keep token when the check throws', () => {
+  it('keeps an NM-shaped token uppercased and a raw token as-is', async () => {
+    const thrown = { status: 'thrown' as const, attempts: 3, error: new Error('network') };
+    assert.deepEqual(presentInviteCheck('  nm-7x4k92  ', thrown), {
+      code: 'NM-7X4K92',
+      errorKind: null,
+      errorReason: null,
+      incomingToken: 'nm-7x4k92',
+      checkFailed: true,
+    });
+    assert.deepEqual(presentInviteCheck(' legacy-token ', thrown), {
+      code: 'legacy-token',
+      errorKind: null,
+      errorReason: null,
+      incomingToken: 'legacy-token',
+      checkFailed: true,
+    });
+    assert.equal(continueShouldRecheck(true, 'nm-7x4k92', 'NM-7X4K92'), true);
+    assert.equal(continueShouldRecheck(true, 'nm-7x4k92', ''), true);
+    assert.equal(continueShouldRecheck(true, 'legacy-token', 'legacy-token'), true);
+    assert.equal(continueShouldRecheck(true, 'legacy-token', 'NM-OTHER'), false);
+    assert.equal(continueShouldRecheck(true, '   ', 'NM-7X4K92'), false);
+    assert.equal(continueShouldRecheck(false, 'nm-7x4k92', 'NM-7X4K92'), false);
+  });
+
+  it('still clears the field when the check resolves to a real answer', () => {
+    const presentation = presentInviteCheck('legacy-token', {
+      status: 'resolved',
+      resolution: { status: 'error', kind: 'invitation', reason: 'accepted' },
+    });
+    assert.deepEqual(presentation, {
+      code: '',
+      errorKind: 'invitation',
+      errorReason: 'accepted',
+      incomingToken: null,
+      checkFailed: false,
+    });
+    assert.equal(continueShouldRecheck(presentation.checkFailed, presentation.incomingToken), false);
+  });
+});
+
+describe('re-run an unresolved invite check', () => {
+  it('runs again when the app becomes active with a token that threw', () => {
+    assert.equal(shouldRerunInviteCheck({
+      appState: 'active',
+      checkFailed: true,
+      token: 'NM-7X4K92',
+      isFocused: true,
+    }), true);
+    assert.equal(shouldRerunInviteCheck({
+      appState: 'background',
+      checkFailed: true,
+      token: 'NM-7X4K92',
+    }), false);
+    assert.equal(shouldRerunInviteCheck({
+      appState: 'active',
+      checkFailed: false,
+      token: 'NM-7X4K92',
+    }), false);
+    assert.equal(shouldRerunInviteCheck({
+      appState: 'active',
+      checkFailed: true,
+      token: '  ',
+    }), false);
+    assert.equal(shouldRerunInviteCheck({
+      appState: 'active',
+      checkFailed: true,
+      token: 'NM-7X4K92',
+      isFocused: false,
+    }), false);
+  });
+
+  it('changes the effect key when the same token arrives with a new attempt', () => {
+    const first = withInviteLinkAttempt('NM-7X4K92', 1_700_000_000_000);
+    const second = withInviteLinkAttempt('NM-7X4K92', 1_700_000_000_000);
+    assert.equal(first.token, 'NM-7X4K92');
+    assert.notEqual(first.attempt, second.attempt);
+    assert.equal(
+      inviteCheckEffectKey(first.token, first.attempt) === inviteCheckEffectKey(second.token, second.attempt),
+      false
+    );
+    assert.equal(inviteCheckEffectKey('NM-7X4K92', first.attempt), inviteCheckEffectKey('NM-7X4K92', first.attempt));
+    assert.notEqual(inviteCheckEffectKey('NM-7X4K92', undefined), inviteCheckEffectKey('NM-7X4K92', first.attempt));
+
+    const screen = fs.readFileSync(
+      path.join(process.cwd(), 'src/navigation/screens/RedeemInviteCode.tsx'),
+      'utf8'
+    );
+    assert.match(screen, /continueShouldRecheck/);
+    assert.match(screen, /attemptParam/);
+    assert.match(screen, /presentInviteCheck/);
   });
 });

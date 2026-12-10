@@ -54,6 +54,7 @@ import {
   decideInviteLink,
   routeAfterAuthenticatedInvite,
   shouldHoldPaywallForInviteConfirm,
+  withInviteLinkAttempt,
 } from './inviteLink';
 
 const Tab = createBottomTabNavigator();
@@ -457,7 +458,7 @@ function getRouteFromDeepLink(url: string): { name: ScreenNames; params?: Record
   const invite = decideInviteLink(url);
 
   if (invite.screen === 'redeem') {
-    return { name: ScreenNames.REDEEM_INVITE_CODE, params: { token: invite.token } };
+    return { name: ScreenNames.REDEEM_INVITE_CODE, params: withInviteLinkAttempt(invite.token) };
   }
 
   if (invite.screen === 'inviter') {
@@ -565,7 +566,7 @@ export function Navigation(props?: any) {
           rememberInviteDecision(path);
           return {
             index: 0,
-            routes: [{ name: ScreenNames.REDEEM_INVITE_CODE, params: { token: invite.token } }],
+            routes: [{ name: ScreenNames.REDEEM_INVITE_CODE, params: withInviteLinkAttempt(invite.token) }],
           };
         }
         if (invite.screen === 'inviter') {
