@@ -7,7 +7,7 @@
     "web": "expo start --web",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "test": "node --import tsx --test src/**/*.test.ts",
+    "test": "node --import tsx --test src/**/*.test.ts functions/send-password-reset-email/src/logic.test.js",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "postinstall": "patch-package",
     "e2e:install-drivers": "appium driver install uiautomator2 && appium driver install xcuitest",
