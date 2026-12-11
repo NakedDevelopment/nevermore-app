@@ -32,7 +32,8 @@
           "audio",
           "remote-notification"
         ],
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocationWhenInUseUsageDescription": "Nevermore does not use your location. This note is required because a notification service included in the app can reference location features."
       }
     },
     "android": {
