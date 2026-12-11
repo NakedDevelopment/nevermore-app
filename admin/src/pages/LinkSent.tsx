@@ -55,19 +55,19 @@ export const LinkSent = () => {
         <div className="bg-[rgba(255, 255, 255, 0.07)] backdrop-blur-[10px] rounded-2xl shadow-2xl p-8 border border-gray-700/30">
           {/* Title */}
           <h1 className="text-2xl font-normal text-white mb-4 tracking-wide text-center">
-            Link Sent
+            Check your email
           </h1>
 
           {/* Success Message */}
           <p className="text-sm text-white mb-8 text-center font-normal">
-            A link to reset your password has been sent.
+            If that email belongs to a coach, a link is on its way.
           </p>
 
           {/* Resend Success Message */}
           {resendSuccess && (
             <div className="bg-green-500/10 border border-green-500/50 rounded-lg p-3 mb-4">
               <p className="text-green-400 text-sm text-center">
-                Recovery link has been resent successfully!
+                If that email belongs to a coach, a link is on its way.
               </p>
             </div>
           )}

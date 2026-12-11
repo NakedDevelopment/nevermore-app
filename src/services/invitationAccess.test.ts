@@ -6,11 +6,9 @@ import path from 'node:path';
 import { resolveInviteTokenWithRetry } from '../navigation/inviteLink';
 import {
   acceptedInvitationFromExecution,
-  coachEligibilityFromExecution,
   invitationLookupFromExecution,
   shareDecisionFromExecution,
 } from './invitationAccessClient';
-import { coachEligibilityFromExecution as adminCoachEligibility } from '../../admin/src/lib/invitationAccess';
 
 const require = createRequire(import.meta.url);
 const logic = require('../../functions/invitation-access/src/logic.js');
@@ -307,26 +305,6 @@ describe('invitation-access client switch', () => {
     );
   });
 
-  it('blocks admin recovery only when the function says the email is not a coach', () => {
-    const ineligible = {
-      responseStatusCode: 200,
-      responseBody: JSON.stringify({ success: true, eligible: false }),
-    };
-    assert.equal(coachEligibilityFromExecution(ineligible), 'ineligible');
-    assert.equal(adminCoachEligibility(ineligible), 'ineligible');
-    assert.equal(
-      coachEligibilityFromExecution({
-        responseStatusCode: 200,
-        responseBody: JSON.stringify({ success: true, eligible: true }),
-      }),
-      'eligible'
-    );
-    assert.equal(
-      adminCoachEligibility({ responseStatusCode: 500, responseBody: '{"success":false}' }),
-      'skip'
-    );
-  });
-
   it('wires the client and admin callers to the function', () => {
     const invitation = fs.readFileSync(path.join(root, 'src/services/invitation.service.ts'), 'utf8');
     const lookupStart = invitation.indexOf('async getInvitationByToken');
@@ -381,14 +359,7 @@ describe('invitation-access client switch', () => {
     assert.match(screen, /getInvitationByToken: \(value\) => invitationService\.getInvitationByToken\(value\)/);
 
     const main = fs.readFileSync(path.join(root, 'functions/invitation-access/src/main.js'), 'utf8');
-    const coachStart = main.indexOf('async function coachEmailEligible');
-    const coach = main.slice(coachStart);
-    assert.match(coach, /users\.list/);
-    assert.match(coach, /Query\.equal\('email', normalized\)/);
-    assert.match(coach, /Query\.equal\('auth_id', account\.\$id\)/);
-    assert.match(coach, /isCoachAccount/);
-    assert.doesNotMatch(coach, /emailField/);
-    assert.doesNotMatch(coach, /type', 'coach'/);
+    assert.equal(main.includes('coachEmailEligible'), false);
 
     const upgradedStart = invitation.indexOf('async markInvitationUpgraded');
     const upgradedEnd = invitation.indexOf('async getActiveSharedInvitationForCurrentUser');
@@ -414,12 +385,28 @@ describe('invitation-access client switch', () => {
     assert.ok(guard >= 0 && deleteCall > guard);
 
     const admin = fs.readFileSync(path.join(root, 'admin/src/lib/auth.ts'), 'utf8');
-    const gateStart = admin.indexOf('const assertCoachEmailForAdminRecovery');
-    const gateEnd = admin.indexOf('export const createPasswordRecovery');
-    const gate = admin.slice(gateStart, gateEnd);
-    assert.match(gate, /coachEmailEligible/);
-    assert.match(gate, /resolveAdminAppwriteId\(\s*'VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID'/);
-    assert.doesNotMatch(gate, /listRows/);
+    assert.equal(admin.includes('coachEmailEligible'), false);
+    assert.equal(admin.includes('No admin account was found'), false);
+    const recoveryStart = admin.indexOf('export const createPasswordRecovery');
+    const recoveryEnd = admin.indexOf('export const updatePasswordRecovery');
+    const recovery = admin.slice(recoveryStart, recoveryEnd);
+    assert.match(recovery, /audience:\s*'coach'/);
+    assert.doesNotMatch(recovery, /listRows/);
+    assert.doesNotMatch(recovery, /INVITATION_ACCESS/);
+
+    const linkSent = fs.readFileSync(path.join(root, 'admin/src/pages/LinkSent.tsx'), 'utf8');
+    assert.match(linkSent, /If that email belongs to a coach, a link is on its way\./);
+    assert.doesNotMatch(linkSent, /Link Sent/);
+
+    const forgot = fs.readFileSync(path.join(root, 'admin/src/pages/ForgotPassword.tsx'), 'utf8');
+    const submitStart = forgot.indexOf('const handleSubmit');
+    const submitEnd = forgot.indexOf('return (');
+    const submit = forgot.slice(submitStart, submitEnd);
+    assert.match(forgot, /noValidate/);
+    assert.match(submit, /Enter a valid email address/);
+    const requestAt = submit.indexOf('createPasswordRecovery');
+    const formatAt = submit.indexOf('Enter a valid email address');
+    assert.ok(formatAt >= 0 && requestAt > formatAt);
 
     const script = fs.readFileSync(path.join(root, 'scripts/backfill-invitation-invitee-read.mjs'), 'utf8');
     assert.match(script, /backfillMode/);

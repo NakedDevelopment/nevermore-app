@@ -57,6 +57,14 @@ const ALLOWED_RESET_DEEP_LINKS = Object.freeze([
 
 const GENERIC_SUCCESS_BODY = Object.freeze({ success: true });
 
+/**
+ * Same database id invitation-access uses when APPWRITE_DATABASE_ID is unset.
+ * The admin coach check reads user_profiles with the function key. The id is
+ * not a secret; it is already in functions/invitation-access/src/logic.js.
+ */
+const DEFAULT_DATABASE_ID = '6912007500389741ee0f';
+const DEFAULT_USER_PROFILES_TABLE_ID = 'user_profiles';
+
 function isRecord(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -121,6 +129,43 @@ function publicResponse(reason) {
 
 function genericSuccessResponse() {
   return { status: 200, body: { success: true } };
+}
+
+/**
+ * Admin recovery sends `audience: 'coach'` (or `source: 'admin'`). Anything
+ * else, including a missing flag, is the mobile path: any known user.
+ */
+function resetAudience(payload) {
+  if (!isRecord(payload)) return 'any';
+  if (payload.audience === 'coach' || payload.source === 'admin') return 'coach';
+  return 'any';
+}
+
+/**
+ * Same rule as invitation-access `isCoachAccount`: the Auth user whose
+ * user_profiles row (matched on auth_id) has type coach. There is no separate
+ * admin profile type. A missing or mismatched profile is not eligible.
+ */
+function isCoachAccount(account, profile) {
+  if (!isRecord(account) || typeof account.$id !== 'string' || !account.$id) {
+    return false;
+  }
+  if (!isRecord(profile) || profile.auth_id !== account.$id) {
+    return false;
+  }
+  return profile.type === 'coach';
+}
+
+/**
+ * Unknown accounts never send. A coach audience sends only for an eligible
+ * coach. Any other audience sends for every known account (mobile).
+ */
+function shouldSendReset({ audience, account, profile }) {
+  if (!isRecord(account) || typeof account.$id !== 'string' || !account.$id) {
+    return false;
+  }
+  if (audience === 'coach') return isCoachAccount(account, profile);
+  return true;
 }
 
 function padDelayMs(startedAt, now, minimum = MIN_RESPONSE_MS) {
@@ -236,6 +281,8 @@ module.exports = {
   RESET_TOKEN_EXPIRE_SECONDS,
   ALLOWED_RESET_DEEP_LINKS,
   GENERIC_SUCCESS_BODY,
+  DEFAULT_DATABASE_ID,
+  DEFAULT_USER_PROFILES_TABLE_ID,
   parseBody,
   normalizeEmail,
   isPlausibleEmail,
@@ -243,6 +290,9 @@ module.exports = {
   validateResetInput,
   publicResponse,
   genericSuccessResponse,
+  resetAudience,
+  isCoachAccount,
+  shouldSendReset,
   padDelayMs,
   maskEmail,
   redactSecrets,

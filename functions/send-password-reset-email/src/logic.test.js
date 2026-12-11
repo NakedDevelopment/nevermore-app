@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const logic = require('./logic');
 
 const MOBILE_LINK = 'https://app.nevermoreapp.com/reset-password';
@@ -174,6 +176,60 @@ test('token length and expiry match the stronger createToken arguments', () => {
   assert.ok(logic.RESET_TOKEN_EXPIRE_SECONDS >= 60);
 });
 
+test('coach audience sends only for an eligible coach; mobile still sends for any known user', () => {
+  const coach = { $id: 'auth-1', email: 'coach@nevermoreapp.com' };
+  const coachProfile = { auth_id: 'auth-1', type: 'coach' };
+  const patientProfile = { auth_id: 'auth-1', type: 'patient' };
+  const otherCoachProfile = { auth_id: 'someone-else', type: 'coach' };
+
+  assert.equal(
+    logic.resetAudience({ email: 'coach@nevermoreapp.com', deepLink: ADMIN_APP_LINK, audience: 'coach' }),
+    'coach'
+  );
+  assert.equal(logic.resetAudience({ source: 'admin' }), 'coach');
+  assert.equal(logic.resetAudience({ email: 'coach@nevermoreapp.com', deepLink: MOBILE_LINK }), 'any');
+  assert.equal(logic.resetAudience({ audience: 'mobile' }), 'any');
+  assert.equal(logic.resetAudience(null), 'any');
+
+  assert.equal(logic.isCoachAccount(coach, coachProfile), true);
+  assert.equal(logic.isCoachAccount(coach, patientProfile), false);
+  assert.equal(logic.isCoachAccount(coach, otherCoachProfile), false);
+  assert.equal(logic.isCoachAccount(coach, null), false);
+
+  assert.equal(
+    logic.shouldSendReset({ audience: 'coach', account: coach, profile: coachProfile }),
+    true
+  );
+  assert.equal(
+    logic.shouldSendReset({ audience: 'coach', account: coach, profile: patientProfile }),
+    false
+  );
+  assert.equal(
+    logic.shouldSendReset({ audience: 'coach', account: null, profile: null }),
+    false
+  );
+  assert.equal(
+    logic.shouldSendReset({ audience: 'any', account: coach, profile: patientProfile }),
+    true
+  );
+  assert.equal(
+    logic.shouldSendReset({ audience: 'any', account: coach, profile: null }),
+    true
+  );
+  assert.equal(
+    logic.shouldSendReset({ audience: 'any', account: null, profile: coachProfile }),
+    false
+  );
+
+  const sent = logic.genericSuccessResponse();
+  assert.deepEqual(logic.publicResponse('not_coach'), sent);
+  assert.deepEqual(logic.publicResponse('unknown_user'), sent);
+  assert.deepEqual(logic.publicResponse('ok'), sent);
+  assert.deepEqual(sent.body, { success: true });
+  assert.equal(logic.RESET_COOLDOWN_MS, 60 * 1000);
+  assert.equal(logic.RESET_TOKEN_EXPIRE_SECONDS, 900);
+});
+
 test('parseBody and template id stay strict', () => {
   assert.equal(logic.parseBody('{').ok, false);
   assert.equal(logic.parseBody('[]').ok, false);
@@ -187,4 +243,27 @@ test('parseBody and template id stay strict', () => {
   assert.equal(logic.parseTemplateId(''), null);
   assert.equal(logic.parseTemplateId('0'), null);
   assert.equal(logic.parseTemplateId(undefined), null);
+});
+
+test('unknown and ineligible coach both finish through the padded generic response', () => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const unknown = main.indexOf('Password reset requested for unknown email');
+  const ineligible = main.indexOf('not an eligible coach');
+  assert.ok(unknown > 0 && ineligible > unknown);
+  const unknownReturn = main.indexOf('return finishGeneric', unknown);
+  const ineligibleReturn = main.indexOf('return finishGeneric', ineligible);
+  assert.ok(unknownReturn > unknown && unknownReturn - unknown < 180);
+  assert.ok(ineligibleReturn > ineligible && ineligibleReturn - ineligible < 180);
+  assert.equal(main.includes('eligible: false'), false);
+  assert.equal(main.includes('No admin account'), false);
+
+  const mobile = fs.readFileSync(
+    path.join(__dirname, '../../../src/services/auth.service.ts'),
+    'utf8'
+  );
+  const start = mobile.indexOf('export const createPasswordRecovery');
+  const end = mobile.indexOf('export const updatePasswordRecovery');
+  const recovery = mobile.slice(start, end);
+  assert.match(recovery, /JSON\.stringify\(\{ email, deepLink \}\)/);
+  assert.equal(recovery.includes('audience'), false);
 });

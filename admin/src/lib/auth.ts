@@ -5,13 +5,9 @@ import type { User } from "../types";
 import { showAppwriteError } from "./notifications";
 import { isUnauthorizedError } from "./errorHandler";
 import { resolveAdminAppwriteId } from "./appwriteIds";
-import { coachEligibilityFromExecution } from "./invitationAccess";
 
 const DATABASE_ID = import.meta.env.VITE_APPWRITE_DATABASE_ID || '';
 const USER_PROFILES_COLLECTION_ID = import.meta.env.VITE_APPWRITE_USER_PROFILES_COLLECTION_ID || 'user_profiles';
-
-const ADMIN_RECOVERY_EMAIL_NOT_ELIGIBLE_MESSAGE =
-  'No admin account was found for this email address.';
 
 interface UserProfile {
   $id: string;
@@ -202,48 +198,10 @@ export const signOut = async (): Promise<void> => {
 };
 
 /**
- * Password recovery runs signed out. user_profiles is create/read(users)
- * with row security, so a guest list is 401 and this gate used to skip.
- * The collection also has no email attribute, so filtering profiles by
- * email could not succeed. coachEmailEligible resolves the Auth user by
- * email and then that user's profile by auth_id.
- * The function id falls back to invitation-access, so this build needs no
- * new env value. If that call cannot be verified, skip the gate so
- * recovery still works.
- */
-const assertCoachEmailForAdminRecovery = async (
-  normalizedEmail: string
-): Promise<void> => {
-  const functionId = resolveAdminAppwriteId(
-    'VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID',
-    import.meta.env.VITE_APPWRITE_INVITATION_ACCESS_FUNCTION_ID
-  );
-  if (!functionId) {
-    return;
-  }
-
-  try {
-    const execution = await functions.createExecution({
-      functionId,
-      body: JSON.stringify({ action: 'coachEmailEligible', email: normalizedEmail }),
-      async: false,
-    });
-    if (coachEligibilityFromExecution(execution) === 'ineligible') {
-      throw new Error(ADMIN_RECOVERY_EMAIL_NOT_ELIGIBLE_MESSAGE);
-    }
-  } catch (error: unknown) {
-    if (
-      error instanceof Error &&
-      error.message === ADMIN_RECOVERY_EMAIL_NOT_ELIGIBLE_MESSAGE
-    ) {
-      throw error;
-    }
-    console.warn('Coach email check skipped (could not verify):', error);
-  }
-};
-
-/**
- * Create password recovery (sends recovery email)
+ * Create password recovery (sends recovery email).
+ * Signed-out callers cannot tell whether the address is a coach. The reset
+ * function checks that itself when `audience` is `coach`, and returns the
+ * same success body when it sends and when it does not.
  */
 export const createPasswordRecovery = async (
   email: string,
@@ -252,7 +210,6 @@ export const createPasswordRecovery = async (
   const normalizedEmail = email.trim().toLowerCase();
 
   try {
-    await assertCoachEmailForAdminRecovery(normalizedEmail);
     // Routed through the send-password-reset-email Appwrite function so the
     // mail goes out via Brevo. account.createRecovery() would use Appwrite's
     // built-in mailer instead, which is what made these arrive Appwrite-branded.
@@ -270,7 +227,7 @@ export const createPasswordRecovery = async (
 
     const execution = await functions.createExecution({
       functionId,
-      body: JSON.stringify({ email: normalizedEmail, deepLink }),
+      body: JSON.stringify({ email: normalizedEmail, deepLink, audience: 'coach' }),
       async: false,
     });
 
@@ -285,12 +242,7 @@ export const createPasswordRecovery = async (
       throw new Error(result.message || 'Failed to send recovery email');
     }
   } catch (error: unknown) {
-    const isEligibilityError =
-      error instanceof Error &&
-      error.message === ADMIN_RECOVERY_EMAIL_NOT_ELIGIBLE_MESSAGE;
-    if (!isEligibilityError) {
-      showAppwriteError(error, { skipUnauthorized: true });
-    }
+    showAppwriteError(error, { skipUnauthorized: true });
     throw error;
   }
 };

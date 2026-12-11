@@ -1,11 +1,17 @@
-const { Client, Users, Query } = require('node-appwrite');
+const { Client, Users, TablesDB, Query } = require('node-appwrite');
 const logic = require('./logic');
 
 // Guest-callable password reset. The dynamic execution key
 // (x-appwrite-key) carries this function's scopes from appwrite.config.json:
-// users.read (list by email) and users.write (createToken, updatePrefs).
+// users.read (list by email), users.write (createToken, updatePrefs), and
+// rows.read (admin audience only: user_profiles by auth_id).
 // APPWRITE_API_KEY is an optional override. Endpoint and project id are
 // injected by Appwrite.
+//
+// Calls without `audience: 'coach'` (mobile) never read user_profiles.
+// Admin calls with that flag send only when the account is an eligible
+// coach. Every other post-validation outcome, including a non-coach or an
+// unknown email, uses the same padded { success: true }.
 //
 // Older reset tokens cannot be revoked. node-appwrite Users has createToken
 // and session delete, and no list/delete for the tokens collection. A new
@@ -69,8 +75,9 @@ module.exports = async ({ req, res, log, error }) => {
   }
 
   let users;
+  let client;
   try {
-    const client = new Client().setEndpoint(endpoint).setProject(projectId).setKey(serverKey);
+    client = new Client().setEndpoint(endpoint).setProject(projectId).setKey(serverKey);
     users = new Users(client);
   } catch (err) {
     error('Failed to construct Appwrite client: ' + logic.redactSecrets(err && err.message, email));
@@ -91,6 +98,29 @@ module.exports = async ({ req, res, log, error }) => {
   if (!user) {
     log(`Password reset requested for unknown email ${masked}`);
     return finishGeneric(res, startedAt);
+  }
+
+  // Mobile omits the flag and skips this block entirely.
+  if (logic.resetAudience(parsed.payload) === 'coach') {
+    let profile = null;
+    try {
+      const databaseId = process.env.APPWRITE_DATABASE_ID || logic.DEFAULT_DATABASE_ID;
+      const tableId = process.env.APPWRITE_USER_PROFILES_COLLECTION_ID || logic.DEFAULT_USER_PROFILES_TABLE_ID;
+      const tablesDB = new TablesDB(client);
+      const profiles = await tablesDB.listRows({
+        databaseId,
+        tableId,
+        queries: [Query.equal('auth_id', user.$id), Query.limit(1)],
+      });
+      profile = profiles && profiles.rows && profiles.rows[0] ? profiles.rows[0] : null;
+    } catch (err) {
+      error('Failed to read coach profile: ' + logic.redactSecrets(err && err.message, email));
+      return finishGeneric(res, startedAt);
+    }
+    if (!logic.shouldSendReset({ audience: 'coach', account: user, profile })) {
+      log(`Password reset skipped for ${masked}: not an eligible coach`);
+      return finishGeneric(res, startedAt);
+    }
   }
 
   const decision = logic.decideCooldown(logic.timestampsFromPrefs(user.prefs), Date.now());
