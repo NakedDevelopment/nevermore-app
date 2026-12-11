@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, StatusBar, Dimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, StatusBar, Pressable, ScrollView, useWindowDimensions } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Canvas, Image as SkiaImage, useImage } from '@shopify/react-native-skia';
 import { Button } from '../../components/Button';
@@ -16,18 +16,29 @@ import {
 } from '../../services/dailyPushScheduler.service';
 import { DAILY_PUSH_DELIVERY_TIME } from '../../utils/dailyPushSchedule';
 import { finishNotificationPrompt } from '../../utils/notificationOptInFlow';
+import {
+  OPT_IN_TYPE,
+  optInCopyMaxHeight,
+  optInHeaderHeight,
+} from './notificationOptInLayout';
+
+const BODY_COPY =
+  'Want one private daily reminder so Nevermore doesn\u2019t disappear into your phone?';
+const SMALL_COPY = 'One reminder a day. No spam. No judgment.';
 
 export function NotificationOptIn() {
   const navigation = useNavigation<any>();
-  const width = Dimensions.get('window').width;
-  const height = Dimensions.get('window').height;
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const bg = useImage(require('../../assets/gradient.png'));
   const { completeOnboarding } = useOnboardingStore();
   const [isLoading, setIsLoading] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
+  const [headerHeight, setHeaderHeight] = useState(optInHeaderHeight);
   const handleVideoError = useCallback(() => setVideoFailed(true), []);
   const handleVideoReady = useCallback(() => setVideoReady(true), []);
+  const copyMaxHeight = optInCopyMaxHeight(height, insets.top + headerHeight);
 
   const finishToHome = useCallback(() => {
     completeOnboarding();
@@ -97,39 +108,54 @@ export function NotificationOptIn() {
           <RavenLoopVideo onError={handleVideoError} onReady={handleVideoReady} />
         </RavenLoopVideoBoundary>
       )}
+      {videoFailed ? (
+        <View pointerEvents="none" style={styles.fallbackFigure}>
+          <RavenLoopAnimation />
+        </View>
+      ) : null}
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
+        <View
+          style={styles.header}
+          onLayout={(event) => {
+            const next = event.nativeEvent.layout.height;
+            setHeaderHeight((current) => (current === next ? current : next));
+          }}
+        >
           <View style={styles.headerSpacer} />
-          <Text style={styles.headerTitle}>Nevermore</Text>
+          <Text style={styles.headerTitle}>NEVERMORE</Text>
           <View style={styles.headerSpacer} />
         </View>
 
-        <View style={styles.content}>
-          {videoFailed ? <RavenLoopAnimation /> : null}
-          <View style={videoFailed ? undefined : styles.copyScrim}>
-            <Text style={styles.title}>STAY CONNECTED</Text>
-            <Text style={styles.description}>
-              One short message a day from Nevermore, delivered at the same local time. Forty messages, in
-              order—then they stop. Tap to open the app any time.
-            </Text>
-          </View>
-        </View>
+        <ScrollView
+          style={[styles.copyScroll, { maxHeight: copyMaxHeight }]}
+          contentContainerStyle={styles.copy}
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+        >
+          <Text style={styles.title}>{'A LITTLE NUDGE,\nNOT A LECTURE'}</Text>
+          <Text style={styles.body}>{BODY_COPY}</Text>
+          <Text style={styles.smallLine}>{SMALL_COPY}</Text>
+        </ScrollView>
+
+        <View style={styles.spacer} />
 
         <View style={styles.buttonContainer}>
           <Button
-            title={isLoading ? 'One moment...' : 'Turn on notifications'}
+            title={isLoading ? 'One moment...' : 'Yes, remind me'}
             onPress={handleEnableNotifications}
             variant="primary"
             size="medium"
             disabled={isLoading}
+            style={styles.remindButton}
           />
-          <Button
-            title="Not now"
+          <Pressable
             onPress={handleNotNow}
-            variant="secondary"
-            size="medium"
             disabled={isLoading}
-          />
+            accessibilityRole="button"
+            style={[styles.notNow, isLoading ? styles.notNowDisabled : null]}
+          >
+            <Text style={styles.notNowText}>Not now</Text>
+          </Pressable>
         </View>
       </SafeAreaView>
     </View>
@@ -151,48 +177,89 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
+    paddingHorizontal: OPT_IN_TYPE.horizontalPadding,
+    paddingVertical: OPT_IN_TYPE.headerPaddingVertical,
   },
   headerTitle: {
-    fontSize: 18,
+    fontSize: OPT_IN_TYPE.headerSize,
+    lineHeight: OPT_IN_TYPE.headerLineHeight,
     color: '#ffffff',
-    fontFamily: 'Cinzel_600SemiBold',
+    fontFamily: 'Cinzel_400Regular',
+    letterSpacing: 3.5,
+    textAlign: 'center',
   },
   headerSpacer: {
     width: 24,
     height: 24,
   },
-  content: {
-    flex: 1,
-    paddingHorizontal: 20,
-    justifyContent: 'center',
+  copyScroll: {
+    flexGrow: 0,
   },
-  // The moon in the loop sits under the centered copy and drops white text to
-  // about 2.6:1. A 62% black scrim brings that worst case above 5:1.
-  copyScrim: {
-    backgroundColor: 'rgba(0, 0, 0, 0.62)',
-    borderRadius: 12,
-    paddingVertical: 18,
-    paddingHorizontal: 12,
+  copy: {
+    paddingHorizontal: OPT_IN_TYPE.horizontalPadding,
+    paddingTop: OPT_IN_TYPE.copyMarginTop,
   },
+  // White body copy on the loop's sky, measured on six frames of
+  // raven-push-loop.mp4, stays about 10:1 through 44% of the frame.
+  // The moon is the bright disc below that line, so the copy has no scrim.
   title: {
-    fontSize: 24,
+    fontSize: OPT_IN_TYPE.titleSize,
+    lineHeight: OPT_IN_TYPE.titleLineHeight,
     color: '#ffffff',
-    marginBottom: 16,
-    fontFamily: 'Cinzel_400Regular',
+    marginBottom: OPT_IN_TYPE.titleBodyGap,
+    fontFamily: 'Cinzel_600SemiBold',
     textAlign: 'center',
   },
-  description: {
-    fontSize: 16,
+  body: {
+    fontSize: OPT_IN_TYPE.bodySize,
+    lineHeight: OPT_IN_TYPE.bodyLineHeight,
     color: '#ffffff',
-    lineHeight: 24,
+    marginBottom: OPT_IN_TYPE.bodySmallGap,
     fontFamily: 'Roboto_400Regular',
     textAlign: 'center',
   },
+  smallLine: {
+    fontSize: OPT_IN_TYPE.smallSize,
+    lineHeight: OPT_IN_TYPE.smallLineHeight,
+    color: '#ffffff',
+    fontFamily: 'Roboto_400Regular',
+    textAlign: 'center',
+  },
+  spacer: {
+    flex: 1,
+  },
+  fallbackFigure: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: '50%',
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
   buttonContainer: {
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-    gap: 12,
+    paddingHorizontal: OPT_IN_TYPE.horizontalPadding,
+    paddingBottom: 12,
+    gap: 4,
+  },
+  remindButton: {
+    width: '100%',
+  },
+  notNow: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+  },
+  notNowText: {
+    color: '#8B5CF6',
+    fontFamily: 'Roboto_500Medium',
+    fontSize: 16,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  notNowDisabled: {
+    opacity: 0.5,
   },
 });
