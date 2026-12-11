@@ -31,7 +31,8 @@
             "timeout": 15,
             "scopes": [
                 "users.read",
-                "users.write"
+                "users.write",
+                "rows.read"
             ],
             "variables": [
                 { "key": "BREVO_API_KEY" },

@@ -15,14 +15,18 @@ export const ForgotPassword = () => {
     e.preventDefault();
     setError('');
     
-    if (!email) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) {
       setError('Please enter your email address');
+      return;
+    }
+    if (normalizedEmail.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setError('Enter a valid email address');
       return;
     }
 
     setIsLoading(true);
     try {
-      const normalizedEmail = email.trim().toLowerCase();
       await createPasswordRecovery(normalizedEmail);
       // Navigate to link sent page with email in state (normalized so resend matches the first request)
       navigate('/link-sent', { state: { email: normalizedEmail } });
@@ -64,7 +68,7 @@ export const ForgotPassword = () => {
             Enter your email address to reset your password.
           </p>
 
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form noValidate onSubmit={handleSubmit} className="space-y-6">
             {/* Error Message */}
             {error && (
               <div className="bg-red-500/10 border border-red-500/50 rounded-lg p-3">

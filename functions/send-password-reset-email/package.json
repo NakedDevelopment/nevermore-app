@@ -4,6 +4,6 @@
   "type": "commonjs",
   "main": "src/main.js",
   "dependencies": {
-    "node-appwrite": "^17.0.0"
+    "node-appwrite": "^18.0.0"
   }
 }

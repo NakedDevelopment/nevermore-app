@@ -9,12 +9,11 @@ Actions:
 - `lookupInvitation` — invitation by token. Response includes `invitationToken`, `status`, and `expiresAt` when that attribute is present. It does not include email, inviter id, or invitee id.
 - `acceptInvitation` — authenticated caller, verified with a short-lived JWT (`account.createJWT()`). Updates the row to accepted and adds `read("user:<invitee>")` to the row permissions without removing existing permissions.
 - `inviterCanShare` — authenticated caller. Reads the inviter profile with the server key. A missing profile or a failed read does not allow sharing.
-- `coachEmailEligible` — guest check used by admin password recovery. Looks up the Auth user by email, then that user's `user_profiles` row by `auth_id`. Eligible only when `type` is `coach`. `user_profiles` has no email attribute, so this does not query one. The response is only `{ eligible }`.
 
 ## Deployment
 
 1. In the Appwrite Console, create a function from this folder (`functions/invitation-access`), runtime node-22, entrypoint `src/main.js`.
-2. Set execute permission to Any. Lookup and the admin recovery check run before the caller has a session. Accept and the share check still require a valid JWT inside the function.
+2. Set execute permission to Any. Lookup runs before the caller has a session. Accept and the share check still require a valid JWT inside the function. Do not switch this function to Users: that would block guest invitation lookup. Admin password recovery no longer calls this function.
 3. The scopes are already in `appwrite.config.json`: `rows.read`, `rows.write`, and `users.read`. On Appwrite Cloud the dynamic key in `x-appwrite-key` is what the outbound call uses, and those scopes are its permissions.
 4. No custom variables are required. Optional overrides are listed below. The client and admin fall back to the function `$id` `invitation-access`, so they do not need a new env value.
 

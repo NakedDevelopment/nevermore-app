@@ -142,17 +142,3 @@ export function acceptedInvitationFromExecution(execution: {
   };
 }
 
-export type CoachEmailDecision = 'eligible' | 'ineligible' | 'skip';
-
-/** Only an explicit eligible false blocks recovery. Anything else skips the gate. */
-export function coachEligibilityFromExecution(execution: {
-  responseStatusCode?: number;
-  responseBody?: string;
-}): CoachEmailDecision {
-  const status = execution.responseStatusCode ?? 0;
-  const body = parseExecutionBody(execution.responseBody);
-  if (status >= 400 || !body || body.success !== true || typeof body.eligible !== 'boolean') {
-    return 'skip';
-  }
-  return body.eligible ? 'eligible' : 'ineligible';
-}

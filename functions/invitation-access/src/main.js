@@ -1,4 +1,4 @@
-const { Client, Account, TablesDB, Query, Users } = require('node-appwrite');
+const { Client, Account, TablesDB, Query } = require('node-appwrite');
 const logic = require('./logic');
 
 // Server-side invitation and profile reads that the client must not do
@@ -32,7 +32,6 @@ module.exports = async ({ req, res, error }) => {
 
   const adminClient = new Client().setEndpoint(endpoint).setProject(projectId).setKey(serverKey);
   const tablesDB = new TablesDB(adminClient);
-  const users = new Users(adminClient);
   const action = typeof parsed.payload.action === 'string' ? parsed.payload.action : '';
 
   if (action === 'lookupInvitation') {
@@ -64,18 +63,6 @@ module.exports = async ({ req, res, error }) => {
       jwt: parsed.payload.jwt,
     });
   }
-  if (action === 'coachEmailEligible') {
-    return coachEmailEligible({
-      res,
-      error,
-      users,
-      tablesDB,
-      databaseId,
-      userProfilesCollectionId,
-      email: parsed.payload.email,
-    });
-  }
-
   return res.json({ success: false, reason: 'invalid_request', message: 'Unknown action' }, 400);
 };
 
@@ -255,39 +242,3 @@ async function inviterCanShare({
   return res.json({ success: true, canShare: decision.canShare, inviterName: decision.inviterName });
 }
 
-async function coachEmailEligible({
-  res,
-  error,
-  users,
-  tablesDB,
-  databaseId,
-  userProfilesCollectionId,
-  email,
-}) {
-  const normalized = logic.normalizeEmail(email);
-  if (!normalized) {
-    return res.json({ success: true, eligible: false });
-  }
-
-  // Profiles do not store email. Resolve the Auth user, then that user's
-  // own profile by auth_id. The response is only the boolean.
-  try {
-    const listed = await users.list({
-      queries: [Query.equal('email', normalized), Query.limit(1)],
-    });
-    const account = listed && listed.users && listed.users[0];
-    if (!account || !account.$id) {
-      return res.json({ success: true, eligible: false });
-    }
-    const profiles = await tablesDB.listRows({
-      databaseId,
-      tableId: userProfilesCollectionId,
-      queries: [Query.equal('auth_id', account.$id), Query.limit(1)],
-    });
-    const profile = profiles.rows && profiles.rows[0];
-    return res.json({ success: true, eligible: logic.isCoachAccount(account, profile) });
-  } catch (err) {
-    error('Failed to check coach email: ' + err.message);
-    return res.json({ success: false, reason: 'server_error', message: 'Failed to check coach email' }, 500);
-  }
-}
