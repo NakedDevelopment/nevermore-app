@@ -150,14 +150,47 @@ function displayName(profile) {
 }
 
 /**
+ * Mirrors the client grant check. status active, and no accessExpiresAt
+ * or one still in the future. The instant of expiry is already over.
+ * Revoked rows are not grants. The server decides from the row, not from
+ * a client-written subscription_status.
+ */
+function accessCodeRedemptionIsActive(row, nowMs) {
+  if (!isRecord(row) || row.status !== 'active') return false;
+  if (row.accessExpiresAt == null || row.accessExpiresAt === '') return true;
+  const expiresAt = new Date(row.accessExpiresAt).getTime();
+  return Number.isFinite(expiresAt) && expiresAt > nowMs;
+}
+
+/**
  * Fail closed. A missing profile, a failed read, or an explicit inactive
  * subscription cannot share. Only a profile we actually read, whose stored
  * status is not inactive, can share.
+ *
+ * An active access-code redemption overrides an inactive subscription_status.
+ * redemptionLookup is { readFailed, rows, nowMs }. Omit it when the caller
+ * did not read access_code_redemptions. A failed redemption read does not
+ * invent a grant; the subscription_status rule still applies. When rows
+ * were read and none is active, a non-active subscription_status cannot
+ * share — the grant has ended. subscription_status 'active' is still the
+ * RevenueCat signal and keeps sharing.
  */
-function decideShareAccess(profile, readFailed) {
+function decideShareAccess(profile, readFailed, redemptionLookup) {
   if (readFailed || !isRecord(profile)) {
     return { canShare: false, inviterName: null };
   }
+
+  if (isRecord(redemptionLookup) && redemptionLookup.readFailed !== true) {
+    const nowMs = typeof redemptionLookup.nowMs === 'number' ? redemptionLookup.nowMs : Date.now();
+    const rows = Array.isArray(redemptionLookup.rows) ? redemptionLookup.rows : [];
+    if (rows.some((row) => accessCodeRedemptionIsActive(row, nowMs))) {
+      return { canShare: true, inviterName: displayName(profile) };
+    }
+    if (rows.length > 0 && profile.subscription_status !== 'active') {
+      return { canShare: false, inviterName: null };
+    }
+  }
+
   if (profile.subscription_status === 'inactive') {
     return { canShare: false, inviterName: null };
   }
@@ -226,6 +259,7 @@ module.exports = {
   isExpiredInvitation,
   acceptRejection,
   acceptedInvitationView,
+  accessCodeRedemptionIsActive,
   decideShareAccess,
   isCoachAccount,
   normalizeEmail,

@@ -8,7 +8,7 @@ Actions:
 
 - `lookupInvitation` — invitation by token. Response includes `invitationToken`, `status`, and `expiresAt` when that attribute is present. It does not include email, inviter id, or invitee id.
 - `acceptInvitation` — authenticated caller, verified with a short-lived JWT (`account.createJWT()`). Updates the row to accepted and adds `read("user:<invitee>")` to the row permissions without removing existing permissions.
-- `inviterCanShare` — authenticated caller. Reads the inviter profile with the server key. A missing profile or a failed read does not allow sharing.
+- `inviterCanShare` — authenticated caller. Reads the inviter profile with the server key. A missing profile or a failed read does not allow sharing. It also lists `access_code_redemptions` for that inviter (`userId`). An active, unexpired, unrevoked redemption can share even when `subscription_status` is `inactive`. A failed redemption read does not invent a grant. No new scope is required: `rows.read` already covers that list. Optional `APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID` overrides the default table id `access_code_redemptions`.
 - `coachEmailEligible` — guest check used by admin password recovery. Looks up the Auth user by email, then that user's `user_profiles` row by `auth_id`. Eligible only when `type` is `coach`. `user_profiles` has no email attribute, so this does not query one. The response is only `{ eligible }`.
 
 ## Deployment
@@ -24,5 +24,6 @@ Actions:
 - `APPWRITE_DATABASE_ID` — optional. When unset, the function uses the database id already fallback'd in `scripts/migrate-shared-subscription-schema.mjs`.
 - `APPWRITE_INVITATIONS_COLLECTION_ID` — optional, defaults to `invitations`.
 - `APPWRITE_USER_PROFILES_COLLECTION_ID` — optional, defaults to `user_profiles`.
+- `APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID` — optional, defaults to `access_code_redemptions`.
 
 `APPWRITE_FUNCTION_API_ENDPOINT` and `APPWRITE_FUNCTION_PROJECT_ID` are injected by Appwrite. Do not hardcode them.
