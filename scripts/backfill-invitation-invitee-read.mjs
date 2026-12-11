@@ -2,11 +2,13 @@
  * Adds read("user:<inviteeId>") to invitation rows that already have an
  * inviteeId. Additive and idempotent. Dry-run unless --apply is passed.
  *
- * Not run by this repo's tests or by install. Requires env (names only):
+ * List queries are JSON (node-appwrite 18 Query.toString()). The script
+ * itself is not executed by tests or install. Requires env (names only):
  * APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, APPWRITE_API_KEY,
  * APPWRITE_DATABASE_ID, APPWRITE_INVITATIONS_COLLECTION_ID.
  */
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const logic = require('../functions/invitation-access/src/logic.js');
@@ -49,15 +51,23 @@ function listPath(databaseId, tableId, queries) {
   return `/tablesdb/${databaseId}/tables/${tableId}/rows?${params.toString()}`;
 }
 
-async function listInvitationPage(databaseId, tableId, cursor) {
+/**
+ * JSON list queries accepted by Appwrite Cloud. Same shape as node-appwrite
+ * 18 Query.isNotNull / Query.limit / Query.cursorAfter (undefined fields omitted).
+ */
+export function invitationListQueries(cursor) {
   const queries = [
-    'isNotNull("inviteeId")',
-    'limit(' + PAGE_SIZE + ')',
+    JSON.stringify({ method: 'isNotNull', attribute: 'inviteeId' }),
+    JSON.stringify({ method: 'limit', values: [PAGE_SIZE] }),
   ];
   if (cursor) {
-    queries.push(`cursorAfter("${cursor}")`);
+    queries.push(JSON.stringify({ method: 'cursorAfter', values: [cursor] }));
   }
-  const body = await appwrite(listPath(databaseId, tableId, queries));
+  return queries;
+}
+
+async function listInvitationPage(databaseId, tableId, cursor) {
+  const body = await appwrite(listPath(databaseId, tableId, invitationListQueries(cursor)));
   return Array.isArray(body?.rows) ? body.rows : [];
 }
 
@@ -94,7 +104,15 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : 'Backfill failed');
-  process.exit(1);
-});
+function isCliEntry() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  return import.meta.url === pathToFileURL(entry).href;
+}
+
+if (isCliEntry()) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : 'Backfill failed');
+    process.exit(1);
+  });
+}
