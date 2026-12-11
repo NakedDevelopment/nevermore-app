@@ -94,6 +94,89 @@ describe('invitation-access decisions', () => {
     );
   });
 
+  const now = Date.parse('2026-06-01T00:00:00.000Z');
+  const future = '2026-12-01T00:00:00.000Z';
+  const past = '2026-01-01T00:00:00.000Z';
+  const inactive = { subscription_status: 'inactive', nickname: 'Ada' };
+  const paying = { subscription_status: 'active', nickname: 'Ada' };
+
+  function lookup(rows: Array<Record<string, unknown>>, readFailed = false) {
+    return { readFailed, rows, nowMs: now };
+  }
+
+  it('C1: an active access-code redemption can share even when subscription_status is inactive', () => {
+    assert.equal(logic.accessCodeRedemptionIsActive({ status: 'active' }, now), true);
+    assert.equal(logic.accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: null }, now), true);
+    assert.equal(logic.accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: future }, now), true);
+
+    for (const rows of [
+      [{ status: 'active', userId: 'inviter-1' }],
+      [{ status: 'active', accessExpiresAt: null }],
+      [{ status: 'revoked' }, { status: 'active', accessExpiresAt: future }],
+    ]) {
+      assert.deepEqual(
+        logic.decideShareAccess(inactive, false, lookup(rows)),
+        { canShare: true, inviterName: 'Ada' }
+      );
+    }
+
+    const main = fs.readFileSync(path.join(root, 'functions/invitation-access/src/main.js'), 'utf8');
+    assert.match(main, /access_code_redemptions/);
+    assert.match(main, /Query\.equal\('userId', inviter\)/);
+    assert.match(main, /decideShareAccess\(profile, readFailed, redemptionLookup\)/);
+    assert.doesNotMatch(main, /payload\.subscription_status/);
+  });
+
+  it('C4: an expired or revoked grant with no RevenueCat entitlement cannot share', () => {
+    assert.equal(logic.accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: past }, now), false);
+    assert.equal(
+      logic.accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: new Date(now).toISOString() }, now),
+      false
+    );
+    assert.equal(logic.accessCodeRedemptionIsActive({ status: 'revoked', accessExpiresAt: future }, now), false);
+
+    assert.deepEqual(
+      logic.decideShareAccess(inactive, false, lookup([{ status: 'active', accessExpiresAt: past }])),
+      { canShare: false, inviterName: null }
+    );
+    assert.deepEqual(
+      logic.decideShareAccess(inactive, false, lookup([{ status: 'revoked', accessExpiresAt: future }])),
+      { canShare: false, inviterName: null }
+    );
+    assert.equal(
+      logic.decideShareAccess({ nickname: 'Ada' }, false, lookup([{ status: 'active', accessExpiresAt: past }])).canShare,
+      false
+    );
+    assert.deepEqual(
+      logic.decideShareAccess(null, false, lookup([{ status: 'active' }])),
+      { canShare: false, inviterName: null }
+    );
+  });
+
+  it('C5: RevenueCat subscribers still share, and lapsed ones still do not, with or without old redemptions', () => {
+    assert.deepEqual(
+      logic.decideShareAccess(paying, false, lookup([])),
+      { canShare: true, inviterName: 'Ada' }
+    );
+    assert.deepEqual(
+      logic.decideShareAccess(paying, false, lookup([{ status: 'revoked' }, { status: 'active', accessExpiresAt: past }])),
+      { canShare: true, inviterName: 'Ada' }
+    );
+    assert.deepEqual(
+      logic.decideShareAccess(inactive, false, lookup([])),
+      { canShare: false, inviterName: null }
+    );
+    assert.deepEqual(
+      logic.decideShareAccess(inactive, false, { readFailed: true, rows: [], nowMs: now }),
+      { canShare: false, inviterName: null }
+    );
+    assert.equal(
+      logic.decideShareAccess(paying, false, { readFailed: true, rows: [], nowMs: now }).canShare,
+      true
+    );
+    assert.equal(logic.decideShareAccess({ full_name: 'Grace' }, false, lookup([])).canShare, true);
+  });
+
   it('treats a coach as the Auth user whose profile type is coach', () => {
     const account = { $id: 'auth-1', email: 'coach@example.com' };
     assert.equal(logic.isCoachAccount(account, { auth_id: 'auth-1', type: 'coach' }), true);

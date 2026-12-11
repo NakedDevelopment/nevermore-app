@@ -5,8 +5,19 @@ import type { RestorePurchaseStatus, SubscriptionPlan, SubscriptionProducts } fr
 import { getIAPProductIds } from '../services/iap.service';
 import {
   subscriptionStatusToPersist,
+  type AccessCodeGrantLookup,
+  type EntitlementProbe,
   type PersistedSubscriptionStatus,
 } from '../services/subscriptionStatusSync';
+
+async function lookupAccessCodeGrant(): Promise<AccessCodeGrantLookup> {
+  try {
+    const { accessCodeService } = await import('../services/accessCode.service');
+    return await accessCodeService.lookupGrantForCurrentUser();
+  } catch {
+    return 'unavailable';
+  }
+}
 
 async function persistConfirmedSubscriptionStatus(
   status: PersistedSubscriptionStatus
@@ -23,6 +34,24 @@ async function persistConfirmedSubscriptionStatus(
   } catch {
     // Subscription access should not be blocked by profile sync failures.
   }
+}
+
+/**
+ * Writes a confirmed RevenueCat result. A miss does not write 'inactive'
+ * while an access-code grant is active or the redemption read failed.
+ * Returns the status that was written, or null when nothing was written.
+ */
+async function persistConfirmedEntitlement(
+  probe: EntitlementProbe
+): Promise<PersistedSubscriptionStatus | null> {
+  const grant = probe.kind === 'confirmed' && !probe.hasActiveEntitlement
+    ? await lookupAccessCodeGrant()
+    : 'none';
+  const status = subscriptionStatusToPersist(probe, grant);
+  if (status) {
+    await persistConfirmedSubscriptionStatus(status);
+  }
+  return status;
 }
 
 interface SubscriptionState {
@@ -79,7 +108,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           error: null,
         });
         // RevenueCat customer-info updates are confirmed responses.
-        void persistConfirmedSubscriptionStatus(value ? 'active' : 'inactive');
+        void persistConfirmedEntitlement({ kind: 'confirmed', hasActiveEntitlement: value });
       },
 
       resetSubscriptionState: () => {
@@ -121,10 +150,12 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           const probe = identified
             ? iapService.confirmedEntitlementProbe(identified)
             : await iapService.probeCurrentEntitlement();
-          const status = subscriptionStatusToPersist(probe);
+          const status = await persistConfirmedEntitlement(probe);
           if (probe.kind !== 'confirmed' || status === null) {
             // Unreachable RevenueCat must not be written as inactive.
-            // Local store entitlement still fails closed for this session.
+            // An active access-code grant also leaves the profile field as-is.
+            // Local store entitlement still fails closed for this session;
+            // the grant is applied from access_code_redemptions.
             set({
               isSubscribed: false,
               activePlan: null,
@@ -144,7 +175,6 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             isLoading: false,
             error: null,
           });
-          await persistConfirmedSubscriptionStatus(status);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Failed to check subscription';
           // A failed check must not leave a stored or guessed entitlement in place,
@@ -233,7 +263,8 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           });
           // presentPaywall returns false only after a confirmed customer record
           // with no active entitlement. Unreachable checks throw instead.
-          void persistConfirmedSubscriptionStatus(success ? 'active' : 'inactive');
+          // A miss still skips the inactive write while an access-code grant exists.
+          void persistConfirmedEntitlement({ kind: 'confirmed', hasActiveEntitlement: success });
           return success;
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Unable to present paywall';
@@ -248,9 +279,20 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         try {
           await iapService.presentCustomerCenter();
           const probe = await iapService.probeCurrentEntitlement();
-          const status = subscriptionStatusToPersist(probe);
-          if (probe.kind !== 'confirmed' || status === null) {
+          const status = await persistConfirmedEntitlement(probe);
+          if (probe.kind !== 'confirmed') {
             set({ isLoading: false });
+            return;
+          }
+          if (status === null) {
+            // Confirmed miss. Skip the profile write when a grant is active
+            // or the redemption read failed, and clear the RevenueCat flag.
+            set({
+              isSubscribed: false,
+              activePlan: null,
+              entitlementChecked: true,
+              isLoading: false,
+            });
             return;
           }
           const activePlan = status === 'active'
@@ -263,7 +305,6 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             isLoading: false,
             error: null,
           });
-          await persistConfirmedSubscriptionStatus(status);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Unable to open subscription center';
           set({ isLoading: false, error: message });

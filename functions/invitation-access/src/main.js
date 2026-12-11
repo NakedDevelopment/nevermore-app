@@ -238,7 +238,26 @@ async function inviterCanShare({
     error('Failed to read inviter profile: ' + err.message);
   }
 
-  const decision = logic.decideShareAccess(profile, readFailed);
+  // The client must not be trusted for this. rows.read already allows the
+  // list. Do not add a collection-specific scope in appwrite.config.json.
+  const redemptionsCollectionId =
+    process.env.APPWRITE_ACCESS_CODE_REDEMPTIONS_COLLECTION_ID || 'access_code_redemptions';
+  const redemptionLookup = { readFailed: false, rows: [], nowMs: Date.now() };
+  if (!readFailed && profile) {
+    try {
+      const redemptionRows = await tablesDB.listRows({
+        databaseId,
+        tableId: redemptionsCollectionId,
+        queries: [Query.equal('userId', inviter), Query.limit(100)],
+      });
+      redemptionLookup.rows = redemptionRows.rows || [];
+    } catch (err) {
+      redemptionLookup.readFailed = true;
+      error('Failed to read inviter access-code redemptions: ' + err.message);
+    }
+  }
+
+  const decision = logic.decideShareAccess(profile, readFailed, redemptionLookup);
   return res.json({ success: true, canShare: decision.canShare, inviterName: decision.inviterName });
 }
 

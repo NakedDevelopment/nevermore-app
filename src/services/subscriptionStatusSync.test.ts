@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  accessCodeGrantFromRows,
+  accessCodeRedemptionIsActive,
   probeEntitlement,
   sharedAccessActiveAfterRefresh,
   sharedAccessStatusAfterLookupFailure,
@@ -83,6 +85,69 @@ describe('subscription status persistence', () => {
   });
 });
 
+const NOW = Date.parse('2026-06-01T00:00:00.000Z');
+const FUTURE = '2026-12-01T00:00:00.000Z';
+const PAST = '2026-01-01T00:00:00.000Z';
+
+describe('access-code grant entitlement', () => {
+  it('C1: an unexpired, unrevoked redemption is an active grant', () => {
+    assert.equal(accessCodeRedemptionIsActive({ status: 'active' }, NOW), true);
+    assert.equal(accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: null }, NOW), true);
+    assert.equal(accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: '' }, NOW), true);
+    assert.equal(accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: FUTURE }, NOW), true);
+    assert.equal(
+      accessCodeGrantFromRows([{ status: 'revoked' }, { status: 'active', accessExpiresAt: FUTURE }], NOW),
+      'active'
+    );
+  });
+
+  it('C2: a confirmed RevenueCat miss does not write inactive while a grant is active or unreadable', () => {
+    const probe = { kind: 'confirmed' as const, hasActiveEntitlement: false };
+    assert.equal(subscriptionStatusToPersist(probe, 'active'), null);
+    assert.equal(subscriptionStatusToPersist(probe, 'unavailable'), null);
+    assert.equal(subscriptionStatusToPersist(probe, 'none'), 'inactive');
+    assert.equal(subscriptionStatusToPersist(probe), 'inactive');
+  });
+
+  it('C4: an expired or revoked redemption is not a grant, so a RevenueCat miss writes inactive', () => {
+    assert.equal(accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: PAST }, NOW), false);
+    assert.equal(accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: new Date(NOW).toISOString() }, NOW), false);
+    assert.equal(accessCodeRedemptionIsActive({ status: 'revoked', accessExpiresAt: FUTURE }, NOW), false);
+    assert.equal(accessCodeRedemptionIsActive({ status: 'active', accessExpiresAt: 'not-a-date' }, NOW), false);
+    assert.equal(accessCodeRedemptionIsActive(null, NOW), false);
+    assert.equal(
+      accessCodeGrantFromRows([{ status: 'active', accessExpiresAt: PAST }, { status: 'revoked' }], NOW),
+      'none'
+    );
+    assert.equal(accessCodeGrantFromRows([], NOW), 'none');
+    assert.equal(accessCodeGrantFromRows(null, NOW), 'unavailable');
+    assert.equal(
+      subscriptionStatusToPersist(
+        { kind: 'confirmed', hasActiveEntitlement: false },
+        accessCodeGrantFromRows([{ status: 'revoked', accessExpiresAt: FUTURE }], NOW)
+      ),
+      'inactive'
+    );
+  });
+
+  it('C5: a RevenueCat entitlement still writes active, and a miss with no grant still writes inactive', () => {
+    assert.equal(
+      subscriptionStatusToPersist({ kind: 'confirmed', hasActiveEntitlement: true }, 'none'),
+      'active'
+    );
+    assert.equal(
+      subscriptionStatusToPersist({ kind: 'confirmed', hasActiveEntitlement: true }, 'active'),
+      'active'
+    );
+    assert.equal(
+      subscriptionStatusToPersist({ kind: 'confirmed', hasActiveEntitlement: false }, 'none'),
+      'inactive'
+    );
+    assert.equal(subscriptionStatusToPersist({ kind: 'failed' }, 'none'), null);
+    assert.equal(subscriptionStatusToPersist({ kind: 'timeout' }, 'active'), null);
+  });
+});
+
 describe('shared access refresh during an unreachable check', () => {
   it('keeps access when the lookup is unavailable and clears it when none is confirmed', () => {
     assert.equal(sharedAccessActiveAfterRefresh(true, 'unavailable'), true);
@@ -109,9 +174,13 @@ describe('subscription status write is wired off the confirmed probe', () => {
 
     assert.ok(checkStart >= 0 && checkEnd > checkStart);
     assert.match(checkBody, /probeCurrentEntitlement\(/);
-    assert.match(checkBody, /subscriptionStatusToPersist\(probe\)/);
+    assert.match(checkBody, /persistConfirmedEntitlement\(probe\)/);
+    assert.match(store, /subscriptionStatusToPersist\(probe, grant\)/);
+    assert.match(store, /lookupGrantForCurrentUser/);
     assert.match(checkBody, /probe\.kind !== 'confirmed'/);
     assert.doesNotMatch(checkBody, /persistConfirmedSubscriptionStatus\(isSubscribed\)/);
+    assert.doesNotMatch(store, /persistConfirmedSubscriptionStatus\(value \? 'active' : 'inactive'\)/);
+    assert.doesNotMatch(store, /persistConfirmedSubscriptionStatus\(success \? 'active' : 'inactive'\)/);
     assert.match(profile, /subscription_status: status/);
     assert.doesNotMatch(profile, /isSubscribed \? 'active' : 'inactive'/);
   });
@@ -133,6 +202,7 @@ describe('subscription status write is wired off the confirmed probe', () => {
     );
     assert.match(shareLogic, /subscription_status === 'inactive'/);
     assert.match(shareLogic, /readFailed \|\| !isRecord\(profile\)/);
+    assert.match(shareLogic, /accessCodeRedemptionIsActive/);
     assert.match(invitation, /shareDecisionFromExecution/);
     assert.doesNotMatch(invitation, /getUserProfileByAuthId\(invitation\.inviterId\)/);
     assert.doesNotMatch(refreshBody, /getUserProfileByAuthId/);

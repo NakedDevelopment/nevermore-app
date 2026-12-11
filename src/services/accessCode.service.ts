@@ -5,6 +5,11 @@ import { APPWRITE_DATABASE_ID } from '@env';
 import { throwIfUnconfigured } from './appwriteIds';
 import { isUnauthorizedError } from './errorHandler';
 import { showAppwriteError } from './notifications';
+import {
+  accessCodeGrantFromRows,
+  accessCodeRedemptionIsActive,
+  type AccessCodeGrantLookup,
+} from './subscriptionStatusSync';
 
 // Administrator-issued access codes (pilots, research, corporate/bulk
 // licensing, promotions, complimentary access) — deliberately a separate
@@ -194,9 +199,46 @@ class AccessCodeService {
 
       const redemptions = response.rows as unknown as AccessCodeRedemption[];
       const now = Date.now();
-      return redemptions.find((r) => !r.accessExpiresAt || new Date(r.accessExpiresAt).getTime() > now) || null;
+      return redemptions.find((r) => accessCodeRedemptionIsActive(r, now)) || null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Distinguishes "no grant" from "could not read". Callers that write
+   * subscription_status must not treat a failed read as no grant.
+   */
+  async lookupGrantForCurrentUser(nowMs: number = Date.now()): Promise<AccessCodeGrantLookup> {
+    try {
+      this.validateConfig();
+    } catch {
+      return 'unavailable';
+    }
+
+    let userId = '';
+    try {
+      const user = await account.get();
+      userId = user.$id;
+    } catch (error) {
+      if (isUnauthorizedError(error)) return 'none';
+      return 'unavailable';
+    }
+    if (!userId) return 'none';
+
+    try {
+      const response = await tablesDB.listRows({
+        databaseId: APPWRITE_DATABASE_ID,
+        tableId: appwriteConfig.accessCodeRedemptionsCollectionId,
+        queries: [
+          Query.equal('userId', userId),
+          Query.orderDesc('$createdAt'),
+          Query.limit(100),
+        ],
+      });
+      return accessCodeGrantFromRows(response.rows as unknown as AccessCodeRedemption[], nowMs);
+    } catch {
+      return 'unavailable';
     }
   }
 }

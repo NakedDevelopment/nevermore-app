@@ -1,8 +1,16 @@
 /**
- * Profile subscription_status is what invitees' shared access reads.
- * Persist it only after RevenueCat returns a customer record.
- * A throw, timeout, missing configuration, or other failed check leaves the
- * stored value unchanged so a hiccup cannot revoke someone else's access.
+ * Profile subscription_status is what invitees' shared access reads for a
+ * RevenueCat subscriber. Persist it only after RevenueCat returns a customer
+ * record. A throw, timeout, missing configuration, or other failed check
+ * leaves the stored value unchanged so a hiccup cannot revoke someone else's
+ * access.
+ *
+ * An admin access-code grant is a separate entitlement. The rows in
+ * access_code_redemptions are the source of truth (the invitation-access
+ * function reads them itself). A confirmed RevenueCat miss must not write
+ * 'inactive' while a grant is active, or while that read failed. The stored
+ * flag is left as-is in those cases. Writing 'active' for a grant would keep
+ * invitees in after the grant ended, until the inviter opened the app again.
  */
 
 export type EntitlementProbe =
@@ -13,7 +21,40 @@ export type EntitlementProbe =
 
 export type PersistedSubscriptionStatus = 'active' | 'inactive';
 
+/** Result of reading access_code_redemptions for the signed-in user. */
+export type AccessCodeGrantLookup = 'active' | 'none' | 'unavailable';
+
+export type AccessCodeRedemptionGrant = {
+  status?: string | null;
+  accessExpiresAt?: string | null;
+};
+
 export const DEFAULT_ENTITLEMENT_PROBE_TIMEOUT_MS = 15_000;
+
+/**
+ * Same rule the client already uses to keep the inviter in the app:
+ * status active, and no accessExpiresAt or one still in the future.
+ * A missing expiry is a grant that does not expire. Revoked and expired
+ * rows are not grants. The instant of expiry is already over.
+ */
+export function accessCodeRedemptionIsActive(
+  redemption: AccessCodeRedemptionGrant | null | undefined,
+  nowMs: number
+): boolean {
+  if (!redemption || redemption.status !== 'active') return false;
+  if (!redemption.accessExpiresAt) return true;
+  const expiresAt = new Date(redemption.accessExpiresAt).getTime();
+  return Number.isFinite(expiresAt) && expiresAt > nowMs;
+}
+
+/** null/undefined rows means the read failed. An empty list means no grant. */
+export function accessCodeGrantFromRows(
+  rows: readonly AccessCodeRedemptionGrant[] | null | undefined,
+  nowMs: number
+): AccessCodeGrantLookup {
+  if (!rows) return 'unavailable';
+  return rows.some((row) => accessCodeRedemptionIsActive(row, nowMs)) ? 'active' : 'none';
+}
 
 export type EntitlementProbeDeps = {
   ensureConfigured: () => Promise<boolean>;
@@ -22,10 +63,14 @@ export type EntitlementProbeDeps = {
 };
 
 export function subscriptionStatusToPersist(
-  probe: EntitlementProbe
+  probe: EntitlementProbe,
+  grant: AccessCodeGrantLookup = 'none'
 ): PersistedSubscriptionStatus | null {
   if (probe.kind !== 'confirmed') return null;
-  return probe.hasActiveEntitlement ? 'active' : 'inactive';
+  if (probe.hasActiveEntitlement) return 'active';
+  // Leave the stored flag alone. The redemption row is what invitees read.
+  if (grant === 'active' || grant === 'unavailable') return null;
+  return 'inactive';
 }
 
 /** Shared access blocks only on an explicit stored inactive flag. */
