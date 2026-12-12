@@ -7,6 +7,7 @@ import {
   dailyPushTagValues,
   formatRegistrationLog,
   requestRemoteThenLocal,
+  syncLocalPermissionAfterRemote,
   type RegistrationPhase,
 } from './onesignal.registration';
 
@@ -149,30 +150,47 @@ export async function logoutOneSignal(): Promise<void> {
   }
 }
 
+async function readLocalNotificationGranted(): Promise<boolean> {
+  const { status } = await Notifications.getPermissionsAsync();
+  return status === 'granted';
+}
+
 async function requestLocalNotificationPermission(): Promise<boolean> {
-  const { status: existing } = await Notifications.getPermissionsAsync();
-  if (existing === 'granted') return true;
   const { status } = await Notifications.requestPermissionsAsync();
   return status === 'granted';
 }
 
 /**
- * OS permission for the 40-day local sequence always goes through expo-notifications.
- * OneSignal remote registration is best-effort and must not block local scheduling.
- * The OS prompt and OneSignal.Notifications.requestPermission run only from here,
- * which the opt-in screen calls from "Yes, remind me".
+ * "Yes, remind me" shows the OS permission dialog at most once.
+ * OneSignal.Notifications.requestPermission is that dialog when the SDK is
+ * ready. expo-notifications then only reads status. It requests only when
+ * OneSignal never presented a dialog. A remote failure must not block local scheduling.
+ * A OneSignal grant is enough for the Android channel and
+ * the local daily schedule: both use the same OS permission, and the channel
+ * is created later by the scheduler.
+ * The opt-in screen calls this from "Yes, remind me" only.
  */
 export async function requestPushPermission(): Promise<boolean> {
+  let remotePromptPresented = false;
+  let remoteGranted = false;
+
   return requestRemoteThenLocal({
     isWeb: Platform.OS === 'web',
     configured: isOneSignalConfigured(),
     requestRemote: async () => {
       await initOneSignal();
-      if (initialized) {
-        await OneSignal.Notifications.requestPermission(true);
-      }
+      if (!initialized) return;
+      const granted = await OneSignal.Notifications.requestPermission(true);
+      remotePromptPresented = true;
+      remoteGranted = granted === true;
     },
-    requestLocal: requestLocalNotificationPermission,
+    requestLocal: () =>
+      syncLocalPermissionAfterRemote({
+        remotePromptPresented,
+        remoteGranted,
+        readLocalGranted: readLocalNotificationGranted,
+        requestLocal: requestLocalNotificationPermission,
+      }),
     onMissingAppId: () => console.warn(MISSING_ONESIGNAL_APP_ID_MESSAGE),
     onRemoteFailed: () => console.warn(REMOTE_PUSH_DEFERRED_MESSAGE),
     onLocalFailed: () => console.warn('[Nevermore] Local notification permission request failed.'),

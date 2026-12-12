@@ -64,8 +64,35 @@ export function formatRegistrationLog(fields: RegistrationLogFields): string {
 }
 
 /**
- * Remote registration is best-effort. The local permission request always runs
- * after it, including when OneSignal is missing or throws.
+ * After OneSignal has presented the OS dialog, expo-notifications must not
+ * call requestPermissionsAsync. Android shows that dialog a second time if
+ * another API asks after the first denial. A OneSignal grant is the same OS
+ * permission the local scheduler uses, so a second request is unnecessary.
+ * The prompting request runs only when OneSignal never presented a dialog
+ * (App ID missing, init skipped, or requestPermission threw).
+ */
+export async function syncLocalPermissionAfterRemote(input: {
+  remotePromptPresented: boolean;
+  remoteGranted: boolean;
+  readLocalGranted: () => Promise<boolean>;
+  requestLocal: () => Promise<boolean>;
+}): Promise<boolean> {
+  let localGranted = false;
+  try {
+    localGranted = await input.readLocalGranted();
+  } catch {
+    localGranted = false;
+  }
+  if (localGranted || input.remoteGranted) return true;
+  if (input.remotePromptPresented) return false;
+  return input.requestLocal();
+}
+
+/**
+ * Remote registration is best-effort. The local step always runs after it,
+ * including when OneSignal is missing or throws, so a remote failure must
+ * not block local scheduling. syncLocalPermissionAfterRemote decides whether
+ * that step is allowed to show a dialog.
  */
 export async function requestRemoteThenLocal(input: {
   isWeb: boolean;
