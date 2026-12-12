@@ -8,6 +8,7 @@ import {
   Dimensions,
   Pressable,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useFocusEffect } from '@react-navigation/native';
@@ -41,6 +42,8 @@ import BackwardIcon from '../../assets/icons/backward10';
 import Forward10Icon from '../../assets/icons/forward10';
 import CheckmarkIcon from '../../assets/icons/checkmark';
 import LinkIcon from '../../assets/icons/link';
+import { scaleDp } from '../../utils/fontScale';
+import { dayCardType } from '../maxFontLayout';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const CARD_WIDTH = SCREEN_WIDTH * 0.6;
@@ -62,6 +65,9 @@ const getChallengeDayIndex = (days: { day: number }[], dayNumber: number): numbe
 export const FortyDay = () => {
   const { raw: navigation, navigateToTemptationDetails } = useAppNavigation();
   const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
+  const cardType = dayCardType(fontScale);
+  const cardHeight = cardType.cardHeight;
   
   const { 
     currentDay, 
@@ -293,7 +299,7 @@ export const FortyDay = () => {
     const isItemAudioLoaded = isCurrentItem && !!item.audioUrl && audioPlayer.currentUri === item.audioUrl;
 
     const cardContent = (
-      <View style={styles.card}>
+      <View style={[styles.card, { minHeight: cardHeight }]}>
         <BlurView
           intensity={20}
           tint="dark"
@@ -330,10 +336,46 @@ export const FortyDay = () => {
                 {item.title}
               </Text>
             </View>
-            <Text style={[styles.dayNumber, isLocked && styles.dayTextLocked]}>{item.day}</Text>
-            <Text style={styles.completionText}>
-              Completed: <Text style={styles.completionPercentage}>{item.completionPercentage}%</Text>
+            <Text
+              allowFontScaling={false}
+              style={[
+                styles.dayNumber,
+                isLocked && styles.dayTextLocked,
+                {
+                  fontSize: cardType.dayNumberFontSize,
+                  lineHeight: cardType.dayNumberLineHeight,
+                },
+              ]}
+            >
+              {item.day}
             </Text>
+            <View style={styles.completionRow}>
+              <Text
+                allowFontScaling={false}
+                style={[
+                  styles.completionText,
+                  {
+                    fontSize: cardType.completionFontSize,
+                    lineHeight: cardType.completionLineHeight,
+                  },
+                ]}
+              >
+                Completed:{' '}
+              </Text>
+              <Text
+                allowFontScaling={false}
+                style={[
+                  styles.completionText,
+                  styles.completionPercentage,
+                  {
+                    fontSize: cardType.completionFontSize,
+                    lineHeight: cardType.completionLineHeight,
+                  },
+                ]}
+              >
+                {item.completionPercentage}%
+              </Text>
+            </View>
           </View>
 
           <View style={styles.mediaControls}>
@@ -374,7 +416,10 @@ export const FortyDay = () => {
                   </TouchableOpacity>
                 </View>
                 {isCurrentItem && item.audioUrl && (
-                  <Text style={styles.audioDuration}>
+                  <Text
+                    allowFontScaling={false}
+                    style={[styles.audioDuration, { fontSize: scaleDp(13, fontScale) }]}
+                  >
                     {isItemAudioLoaded && !isItemLoading ? audioPlayer.remainingTime : '--:--'}
                   </Text>
                 )}
@@ -468,7 +513,7 @@ export const FortyDay = () => {
 
         {!loading && !error && days.length > 0 && (
           <>
-            <View style={styles.carouselContainer}>
+            <View style={[styles.carouselContainer, { minHeight: cardHeight + 20 }]}>
               <TouchableOpacity
                 style={[
                   styles.navButton,
@@ -482,11 +527,11 @@ export const FortyDay = () => {
                 <ChevronLeftIcon width={24} height={24} />
               </TouchableOpacity>
 
-              <View style={styles.carouselWrapper}>
+              <View style={[styles.carouselWrapper, { minHeight: cardHeight }]}>
                 <Carousel
                   ref={carouselRef}
                   width={CARD_WIDTH}
-                  height={CARD_HEIGHT}
+                  height={cardHeight}
                   data={days}
                   renderItem={renderCarouselItem}
                   onSnapToItem={(index) => {
@@ -791,11 +836,14 @@ const styles = StyleSheet.create({
   },
   cardContent: {
     flex: 1,
+    flexShrink: 1,
+    minHeight: 0,
     justifyContent: 'flex-start',
     paddingTop: 22,
     paddingBottom: 2,
     paddingHorizontal: 20,
     paddingRight: 72,
+    overflow: 'hidden',
   },
   dayTitleArea: {
     minHeight: 68,
@@ -816,7 +864,19 @@ const styles = StyleSheet.create({
   dayTextLocked: {
     color: '#9CA3AF',
   },
+  completionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    maxWidth: '100%',
+    // cardContent keeps 72px on the right for the flag. This line sits
+    // below the flag, so pull it back to the same 20px inset as the left.
+    marginRight: -52,
+    rowGap: 2,
+  },
   completionText: {
+    flexShrink: 0,
+    maxWidth: '100%',
     fontFamily: 'Roboto_400Regular',
     fontSize: 14,
     lineHeight: 18,
@@ -827,6 +887,7 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto_700Bold',
   },
   mediaControls: {
+    flexShrink: 0,
     justifyContent: 'center',
     alignItems: 'center',
     minHeight: 72,
@@ -838,6 +899,7 @@ const styles = StyleSheet.create({
   },
   audioControlsRow: {
     flexDirection: 'row',
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 14,

@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Linking } from 'react-native';
+import { HomeTabLabel } from './HomeTabLabel';
 import { useAuthStore } from '../store/authStore';
 import { requestMetaAdvertiserTracking } from '../services/meta.service';
 import { useOnboardingStore } from '../store/onboardingStore';
@@ -79,6 +80,13 @@ function HomeTabs() {
         },
         tabBarActiveTintColor: '#8B5CF6',
         tabBarInactiveTintColor: '#9CA3AF',
+        tabBarAllowFontScaling: false,
+        tabBarItemStyle: {
+          minWidth: 0,
+        },
+        tabBarLabel: ({ color, children }) => (
+          <HomeTabLabel color={color}>{children}</HomeTabLabel>
+        ),
         tabBarLabelStyle: {
           fontSize: 12,
           fontWeight: '500',

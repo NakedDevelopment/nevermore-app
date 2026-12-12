@@ -10,6 +10,7 @@ import {
   Platform,
   ImageBackground,
   ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import { RouteProp, useIsFocused, useRoute } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -28,6 +29,7 @@ import { useOnboardingStore } from '../../store/onboardingStore';
 import { usePendingInviteStore } from '../../store/pendingInvite.store';
 import { useSharedAccessStore } from '../../store/sharedAccessStore';
 import { useSubscriptionStore } from '../../store/subscriptionStore';
+import { centeredWrappingRow, scaledFont, wrappingItem } from '../maxFontLayout';
 import { shouldShowPostOnboardingPaywallGate } from '../../utils/subscriptionAccess';
 import {
   INVITE_CHECK_FAILED_MESSAGE,
@@ -95,6 +97,8 @@ export function RedeemInviteCode() {
     navigateToHome,
     navigateToTrialExpired,
   } = useAppNavigation();
+  const { fontScale } = useWindowDimensions();
+  const footerLabel = scaledFont(16, fontScale);
   const [code, setCode] = useState('');
   const [isChecking, setIsChecking] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -381,13 +385,18 @@ export function RedeemInviteCode() {
               )}
 
               <View style={styles.signInContainer}>
-                <Text style={styles.signInText}>Already have an account? </Text>
+                <Text allowFontScaling={false} style={[styles.signInText, footerLabel]}>
+                  Already have an account?{' '}
+                </Text>
                 <TouchableOpacity
                   testID="redeem-invite-code-sign-in-link"
+                  style={styles.signInLinkButton}
                   onPress={handleSignIn}
                   disabled={isChecking}
                 >
-                  <Text style={styles.signInLink}>Sign In</Text>
+                  <Text allowFontScaling={false} style={[styles.signInLink, footerLabel]}>
+                    Sign In
+                  </Text>
                 </TouchableOpacity>
               </View>
             </ScrollView>
@@ -477,15 +486,18 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   signInContainer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    ...centeredWrappingRow,
     marginTop: 24,
   },
   signInText: {
+    ...wrappingItem,
     fontSize: 16,
     color: '#ffffff',
     fontFamily: 'Roboto_400Regular',
+  },
+  signInLinkButton: {
+    flexShrink: 0,
+    maxWidth: '100%',
   },
   signInLink: {
     fontSize: 16,
