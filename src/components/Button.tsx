@@ -6,7 +6,9 @@ import {
   ViewStyle,
   TextStyle,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
+import { scaleDp } from '../utils/fontScale';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost';
 export type ButtonSize = 'small' | 'medium' | 'large';
@@ -34,6 +36,7 @@ export const Button: React.FC<ButtonProps> = ({
   textStyle,
   testID,
 }) => {
+  const { fontScale } = useWindowDimensions();
   const getButtonStyle = (): ViewStyle => {
     const baseStyle = [styles.button, styles[`button${size.charAt(0).toUpperCase() + size.slice(1)}`]];
     
@@ -47,15 +50,35 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const getTextStyle = (): TextStyle => {
-    const baseStyle = [styles.text, styles[`text${size.charAt(0).toUpperCase() + size.slice(1)}`]];
-    
+    const parts = [
+      styles.text,
+      styles[`text${size.charAt(0).toUpperCase() + size.slice(1)}`],
+    ];
+
     if (disabled || loading) {
-      baseStyle.push(styles.textDisabled);
+      parts.push(styles.textDisabled);
     } else {
-      baseStyle.push(styles[`text${variant.charAt(0).toUpperCase() + variant.slice(1)}`]);
+      parts.push(styles[`text${variant.charAt(0).toUpperCase() + variant.slice(1)}`]);
     }
-    
-    return [baseStyle, textStyle];
+
+    if (textStyle) {
+      parts.push(textStyle);
+    }
+
+    const flat = StyleSheet.flatten(parts);
+    const baseFontSize = typeof flat.fontSize === 'number' ? flat.fontSize : 18;
+    const scaled: TextStyle = {
+      ...flat,
+      fontSize: scaleDp(baseFontSize, fontScale),
+      flexShrink: flat.flexShrink ?? 1,
+    };
+    if (typeof flat.lineHeight === 'number') {
+      scaled.lineHeight = scaleDp(flat.lineHeight, fontScale);
+    }
+    if (typeof flat.letterSpacing === 'number') {
+      scaled.letterSpacing = scaleDp(flat.letterSpacing, fontScale);
+    }
+    return scaled;
   };
 
   return (
@@ -72,7 +95,9 @@ export const Button: React.FC<ButtonProps> = ({
           size="small" 
         />
       ) : (
-        <Text style={getTextStyle()}>{title}</Text>
+        <Text allowFontScaling={false} style={getTextStyle()}>
+          {title}
+        </Text>
       )}
     </TouchableOpacity>
   );

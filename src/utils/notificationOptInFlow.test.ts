@@ -7,6 +7,7 @@ import {
   optInCopyBlockHeight,
   optInCopyMaxHeight,
   optInHeaderHeight,
+  optInScaledType,
   OPT_IN_COPY_BOTTOM_FRACTION,
   OPT_IN_TYPE,
 } from '../navigation/screens/notificationOptInLayout';
@@ -85,7 +86,7 @@ describe('notification opt-in screen wiring', () => {
     assert.match(notNow, /cancelScheduledDailyPushes/);
     assert.match(notNow, /finishToHome\(\)/);
     assert.match(screen, /Yes, remind me/);
-    assert.match(screen, />Not now</);
+    assert.match(screen, />\s*Not now\s*</);
     assert.equal(screen.includes('variant="secondary"'), false);
     assert.equal(screen.includes('Turn on notifications'), false);
   });
@@ -108,6 +109,41 @@ describe('notification opt-in screen wiring', () => {
     assert.ok(OPT_IN_TYPE.smallSize < OPT_IN_TYPE.bodySize);
     assert.match(screen, /ScrollView/);
     assert.match(screen, /optInCopyMaxHeight/);
+    assert.match(screen, /optInScaledType\(fontScale\)/);
+    assert.match(screen, /allowFontScaling=\{false\}/);
+    assert.equal(screen.includes('PixelRatio.getFontScale'), false);
+    assert.equal(screen.includes('Dimensions.get'), false);
+    assert.equal(screen.includes('numberOfLines'), false);
+    assert.equal(screen.includes('adjustsFontSizeToFit'), false);
+
+    const button = fs.readFileSync(path.join(__dirname, '../components/Button.tsx'), 'utf8');
+    assert.match(button, /useWindowDimensions\(\)/);
+    assert.match(button, /scaleDp\(/);
+    assert.match(button, /allowFontScaling=\{false\}/);
+    assert.equal(button.includes('adjustsFontSizeToFit'), false);
+    assert.equal(button.includes('numberOfLines'), false);
+
+    const atDefault = optInScaledType(1);
+    const atLarge = optInScaledType(2);
+    assert.equal(atDefault.scale, 1);
+    assert.equal(atDefault.titleSize, OPT_IN_TYPE.titleSize);
+    assert.equal(atDefault.headerSize, OPT_IN_TYPE.headerSize);
+    assert.equal(atDefault.headerLetterSpacing, OPT_IN_TYPE.headerLetterSpacing);
+    assert.equal(atDefault.bodySize, OPT_IN_TYPE.bodySize);
+    assert.equal(atDefault.smallSize, OPT_IN_TYPE.smallSize);
+    assert.equal(atDefault.notNowSize, OPT_IN_TYPE.notNowSize);
+    assert.equal(atLarge.titleSize, OPT_IN_TYPE.titleSize * 2);
+    assert.equal(atLarge.titleLineHeight, OPT_IN_TYPE.titleLineHeight * 2);
+    assert.equal(atLarge.bodyLineHeight, OPT_IN_TYPE.bodyLineHeight * 2);
+    assert.equal(atLarge.headerLetterSpacing, OPT_IN_TYPE.headerLetterSpacing * 2);
+    assert.equal(atLarge.notNowLineHeight, OPT_IN_TYPE.notNowLineHeight * 2);
+    assert.notEqual(atDefault.titleSize, atLarge.titleSize);
+    assert.equal(optInScaledType(0).bodySize, OPT_IN_TYPE.bodySize);
+    assert.equal(optInHeaderHeight(), optInHeaderHeight(1));
+    assert.equal(
+      optInHeaderHeight(2),
+      OPT_IN_TYPE.headerPaddingVertical * 2 + OPT_IN_TYPE.headerLineHeight * 2
+    );
 
     const video = fs.readFileSync(
       path.join(__dirname, '../components/RavenLoopVideo.tsx'),

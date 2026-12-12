@@ -20,6 +20,7 @@ import {
   OPT_IN_TYPE,
   optInCopyMaxHeight,
   optInHeaderHeight,
+  optInScaledType,
 } from './notificationOptInLayout';
 
 const BODY_COPY =
@@ -28,14 +29,23 @@ const SMALL_COPY = 'One reminder a day. No spam. No judgment.';
 
 export function NotificationOptIn() {
   const navigation = useNavigation<any>();
-  const { width, height } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
+  const type = optInScaledType(fontScale);
   const insets = useSafeAreaInsets();
   const bg = useImage(require('../../assets/gradient.png'));
   const { completeOnboarding } = useOnboardingStore();
   const [isLoading, setIsLoading] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
-  const [headerHeight, setHeaderHeight] = useState(optInHeaderHeight);
+  const [measuredHeader, setMeasuredHeader] = useState<{ scale: number; height: number } | null>(
+    null
+  );
+  // Drop the measured header when the font scale changes. The following
+  // render uses the scaled estimate until onLayout reports the new height.
+  if (measuredHeader !== null && measuredHeader.scale !== type.scale) {
+    setMeasuredHeader(null);
+  }
+  const headerHeight = measuredHeader?.height ?? optInHeaderHeight(fontScale);
   const handleVideoError = useCallback(() => setVideoFailed(true), []);
   const handleVideoReady = useCallback(() => setVideoReady(true), []);
   const copyMaxHeight = optInCopyMaxHeight(height, insets.top + headerHeight);
@@ -113,16 +123,32 @@ export function NotificationOptIn() {
           <RavenLoopAnimation />
         </View>
       ) : null}
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView style={styles.safeArea} key={type.scale}>
         <View
           style={styles.header}
           onLayout={(event) => {
             const next = event.nativeEvent.layout.height;
-            setHeaderHeight((current) => (current === next ? current : next));
+            setMeasuredHeader((current) =>
+              current !== null && current.scale === type.scale && current.height === next
+                ? current
+                : { scale: type.scale, height: next }
+            );
           }}
         >
           <View style={styles.headerSpacer} />
-          <Text style={styles.headerTitle}>NEVERMORE</Text>
+          <Text
+            allowFontScaling={false}
+            style={[
+              styles.headerTitle,
+              {
+                fontSize: type.headerSize,
+                lineHeight: type.headerLineHeight,
+                letterSpacing: type.headerLetterSpacing,
+              },
+            ]}
+          >
+            NEVERMORE
+          </Text>
           <View style={styles.headerSpacer} />
         </View>
 
@@ -132,9 +158,27 @@ export function NotificationOptIn() {
           bounces={false}
           showsVerticalScrollIndicator={false}
         >
-          <Text style={styles.title}>{'A LITTLE NUDGE,\nNOT A LECTURE'}</Text>
-          <Text style={styles.body}>{BODY_COPY}</Text>
-          <Text style={styles.smallLine}>{SMALL_COPY}</Text>
+          <Text
+            allowFontScaling={false}
+            style={[styles.title, { fontSize: type.titleSize, lineHeight: type.titleLineHeight }]}
+          >
+            {'A LITTLE NUDGE,\nNOT A LECTURE'}
+          </Text>
+          <Text
+            allowFontScaling={false}
+            style={[styles.body, { fontSize: type.bodySize, lineHeight: type.bodyLineHeight }]}
+          >
+            {BODY_COPY}
+          </Text>
+          <Text
+            allowFontScaling={false}
+            style={[
+              styles.smallLine,
+              { fontSize: type.smallSize, lineHeight: type.smallLineHeight },
+            ]}
+          >
+            {SMALL_COPY}
+          </Text>
         </ScrollView>
 
         <View style={styles.spacer} />
@@ -147,6 +191,7 @@ export function NotificationOptIn() {
             size="medium"
             disabled={isLoading}
             style={styles.remindButton}
+            textStyle={styles.remindLabel}
           />
           <Pressable
             onPress={handleNotNow}
@@ -154,7 +199,15 @@ export function NotificationOptIn() {
             accessibilityRole="button"
             style={[styles.notNow, isLoading ? styles.notNowDisabled : null]}
           >
-            <Text style={styles.notNowText}>Not now</Text>
+            <Text
+              allowFontScaling={false}
+              style={[
+                styles.notNowText,
+                { fontSize: type.notNowSize, lineHeight: type.notNowLineHeight },
+              ]}
+            >
+              Not now
+            </Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -181,11 +234,10 @@ const styles = StyleSheet.create({
     paddingVertical: OPT_IN_TYPE.headerPaddingVertical,
   },
   headerTitle: {
-    fontSize: OPT_IN_TYPE.headerSize,
-    lineHeight: OPT_IN_TYPE.headerLineHeight,
+    flexGrow: 1,
+    flexShrink: 1,
     color: '#ffffff',
     fontFamily: 'Cinzel_400Regular',
-    letterSpacing: 3.5,
     textAlign: 'center',
   },
   headerSpacer: {
@@ -203,24 +255,18 @@ const styles = StyleSheet.create({
   // raven-push-loop.mp4, stays about 10:1 through 44% of the frame.
   // The moon is the bright disc below that line, so the copy has no scrim.
   title: {
-    fontSize: OPT_IN_TYPE.titleSize,
-    lineHeight: OPT_IN_TYPE.titleLineHeight,
     color: '#ffffff',
     marginBottom: OPT_IN_TYPE.titleBodyGap,
     fontFamily: 'Cinzel_600SemiBold',
     textAlign: 'center',
   },
   body: {
-    fontSize: OPT_IN_TYPE.bodySize,
-    lineHeight: OPT_IN_TYPE.bodyLineHeight,
     color: '#ffffff',
     marginBottom: OPT_IN_TYPE.bodySmallGap,
     fontFamily: 'Roboto_400Regular',
     textAlign: 'center',
   },
   smallLine: {
-    fontSize: OPT_IN_TYPE.smallSize,
-    lineHeight: OPT_IN_TYPE.smallLineHeight,
     color: '#ffffff',
     fontFamily: 'Roboto_400Regular',
     textAlign: 'center',
@@ -245,8 +291,13 @@ const styles = StyleSheet.create({
   remindButton: {
     width: '100%',
   },
+  remindLabel: {
+    flexGrow: 1,
+    flexShrink: 1,
+  },
   notNow: {
-    alignItems: 'center',
+    width: '100%',
+    alignItems: 'stretch',
     justifyContent: 'center',
     paddingVertical: 12,
     backgroundColor: 'transparent',
@@ -255,8 +306,6 @@ const styles = StyleSheet.create({
   notNowText: {
     color: '#8B5CF6',
     fontFamily: 'Roboto_500Medium',
-    fontSize: 16,
-    lineHeight: 20,
     textAlign: 'center',
   },
   notNowDisabled: {
