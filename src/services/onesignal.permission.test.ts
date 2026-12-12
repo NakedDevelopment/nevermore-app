@@ -7,6 +7,7 @@ import {
   dailyPushTagValues,
   formatRegistrationLog,
   requestRemoteThenLocal,
+  syncLocalPermissionAfterRemote,
 } from './onesignal.registration';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -31,6 +32,20 @@ describe('OneSignal registration vs local permission', () => {
     assert.ok(remoteTry >= 0);
     assert.ok(remoteCatch > remoteTry);
     assert.ok(localCall > remoteCatch);
+
+    const permissionCall = fn.indexOf('OneSignal.Notifications.requestPermission(true)');
+    const presentedFlag = fn.indexOf('remotePromptPresented = true');
+    assert.ok(permissionCall > 0);
+    assert.ok(presentedFlag > permissionCall);
+    assert.match(fn, /syncLocalPermissionAfterRemote/);
+    assert.equal(fn.includes('requestPermissionsAsync'), false);
+
+    const scheduler = fs.readFileSync(
+      path.join(root, 'src/services/dailyPushScheduler.service.ts'),
+      'utf8'
+    );
+    assert.match(scheduler, /setNotificationChannelAsync\('daily-nudge'/);
+    assert.match(scheduler, /scheduleNotificationAsync/);
   });
 
   it('still schedules locally when OneSignal throws or the App ID is missing', async () => {
@@ -115,6 +130,120 @@ describe('OneSignal registration vs local permission', () => {
     });
     assert.equal(web, false);
     assert.equal(called, 0);
+  });
+
+  it('makes one OS request on deny, and does not prompt again after a OneSignal grant', async () => {
+    const silent = {
+      onMissingAppId: () => {},
+      onRemoteFailed: () => {},
+      onLocalFailed: () => {},
+      onAfterRemote: () => {},
+    };
+
+    let remoteRequests = 0;
+    let localReads = 0;
+    let localRequests = 0;
+    let remotePromptPresented = false;
+    let remoteGranted = false;
+
+    const denied = await requestRemoteThenLocal({
+      isWeb: false,
+      configured: true,
+      requestRemote: async () => {
+        remoteRequests += 1;
+        remotePromptPresented = true;
+        remoteGranted = false;
+      },
+      requestLocal: () =>
+        syncLocalPermissionAfterRemote({
+          remotePromptPresented,
+          remoteGranted,
+          readLocalGranted: async () => {
+            localReads += 1;
+            return false;
+          },
+          requestLocal: async () => {
+            localRequests += 1;
+            return false;
+          },
+        }),
+      ...silent,
+    });
+
+    assert.equal(denied, false);
+    assert.equal(remoteRequests, 1);
+    assert.equal(localReads, 1);
+    assert.equal(localRequests, 0);
+
+    remoteRequests = 0;
+    localReads = 0;
+    localRequests = 0;
+    remotePromptPresented = false;
+    remoteGranted = false;
+
+    const allowed = await requestRemoteThenLocal({
+      isWeb: false,
+      configured: true,
+      requestRemote: async () => {
+        remoteRequests += 1;
+        remotePromptPresented = true;
+        remoteGranted = true;
+      },
+      requestLocal: () =>
+        syncLocalPermissionAfterRemote({
+          remotePromptPresented,
+          remoteGranted,
+          readLocalGranted: async () => {
+            localReads += 1;
+            return true;
+          },
+          requestLocal: async () => {
+            localRequests += 1;
+            return true;
+          },
+        }),
+      ...silent,
+    });
+
+    assert.equal(allowed, true);
+    assert.equal(remoteRequests, 1);
+    assert.equal(localReads, 1);
+    assert.equal(localRequests, 0);
+
+    const grantedWithoutLocalRead = await syncLocalPermissionAfterRemote({
+      remotePromptPresented: true,
+      remoteGranted: true,
+      readLocalGranted: async () => false,
+      requestLocal: async () => {
+        throw new Error('must not prompt after a OneSignal grant');
+      },
+    });
+    assert.equal(grantedWithoutLocalRead, true);
+
+    remoteRequests = 0;
+    localRequests = 0;
+    const threw = await requestRemoteThenLocal({
+      isWeb: false,
+      configured: true,
+      requestRemote: async () => {
+        remoteRequests += 1;
+        throw new Error('remote registration failed before the prompt');
+      },
+      requestLocal: () =>
+        syncLocalPermissionAfterRemote({
+          remotePromptPresented: false,
+          remoteGranted: false,
+          readLocalGranted: async () => false,
+          requestLocal: async () => {
+            localRequests += 1;
+            return true;
+          },
+        }),
+      ...silent,
+    });
+    assert.equal(threw, true);
+    assert.equal(remoteRequests, 1);
+    assert.equal(localRequests, 1);
   });
 });
 
