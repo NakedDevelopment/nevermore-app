@@ -9,6 +9,7 @@ import {
   Platform,
   ImageBackground,
   ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import CheckIcon from '../../assets/icons/check';
@@ -23,6 +24,7 @@ import { useSubscriptionStore } from '../../store/subscriptionStore';
 import { useOnboardingStore } from '../../store/onboardingStore';
 import { useAdminAccessStore } from '../../store/adminAccessStore';
 import { shouldShowPostOnboardingPaywallGate } from '../../utils/subscriptionAccess';
+import { scaledFont, spaceBetweenWrappingRow, wrappingItem } from '../maxFontLayout';
 
 export function SignIn() {
   const { goBack, navigateToHome, navigateToTrialExpired, navigateToForgotPassword, navigateToSignUp } = useAppNavigation();
@@ -33,6 +35,8 @@ export function SignIn() {
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const { fontScale } = useWindowDimensions();
+  const optionLabel = scaledFont(16, fontScale);
   
   const handleSignIn = async () => {
     setErrorMessage('');
@@ -138,11 +142,15 @@ export function SignIn() {
                   <View style={[styles.checkbox, rememberMe && styles.checkboxChecked]}>
                     <CheckIcon color="#ffffff" opacity={rememberMe ? 1 : 0} />
                   </View>
-                  <Text style={styles.rememberMeText}>Remember me</Text>
+                  <Text allowFontScaling={false} style={[styles.rememberMeText, optionLabel]}>
+                    Remember me
+                  </Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity onPress={handleForgotPassword}>
-                  <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
+                <TouchableOpacity style={styles.forgotPasswordButton} onPress={handleForgotPassword}>
+                  <Text allowFontScaling={false} style={[styles.forgotPasswordText, optionLabel]}>
+                    Forgot Password?
+                  </Text>
                 </TouchableOpacity>
               </View>
 
@@ -220,16 +228,17 @@ const styles = StyleSheet.create({
     fontFamily: 'Cinzel_400Regular',
   },
   optionsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    ...spaceBetweenWrappingRow,
     marginBottom: 32,
   },
   rememberMeContainer: {
+    ...wrappingItem,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
   },
   checkbox: {
+    flexShrink: 0,
     width: 24,
     height: 24,
     borderWidth: 1.5,
@@ -244,11 +253,18 @@ const styles = StyleSheet.create({
     borderColor: '#8b5cf6',
   },
   rememberMeText: {
+    flexShrink: 1,
     fontSize: 16,
     color: '#ffffff',
     fontFamily: 'Roboto_400Regular',
   },
+  forgotPasswordButton: {
+    ...wrappingItem,
+    flexShrink: 0,
+    marginLeft: 'auto',
+  },
   forgotPasswordText: {
+    flexShrink: 1,
     fontSize: 16,
     color: '#8b5cf6',
     fontFamily: 'Roboto_500Medium',
