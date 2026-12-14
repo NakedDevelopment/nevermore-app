@@ -39,24 +39,84 @@ export function scaledFont(baseFontSize: number, fontScale: number): TextStyle {
 }
 
 export const DAY_CARD_BASE_HEIGHT = 280;
+/**
+ * Largest font scale that still uses the 280pt card. iOS Larger Text's
+ * biggest non-accessibility step and Android's 130% font size both land here.
+ * Above this, the card grows with the text.
+ */
+export const DAY_CARD_FIXED_MAX_SCALE = 1.3;
 export const DAY_NUMBER_FONT_SIZE = 66;
 export const DAY_NUMBER_LINE_HEIGHT = 72;
 export const COMPLETION_FONT_SIZE = 14;
 export const COMPLETION_LINE_HEIGHT = 18;
+export const AUDIO_DURATION_FONT_SIZE = 13;
+/** Line box applied to the duration label once the card is allowed to grow. */
+export const AUDIO_DURATION_LINE_HEIGHT = 16;
+
+// Vertical pieces of the card, from FortyDay styles. The title block is a
+// fixed 68pt slot; the flag is absolutely positioned and not in this stack.
+const CARD_CONTENT_PADDING_TOP = 22;
+const DAY_TITLE_BLOCK = 68;
+const CARD_CONTENT_PADDING_BOTTOM = 2;
+const COMPLETION_ROW_GAP = 2;
+const MEDIA_CONTROLS_MIN_HEIGHT = 72;
+const MEDIA_BUTTON_ROW = 44;
+const DURATION_MARGIN_TOP = 6;
+const MEDIA_PADDING_BOTTOM = 12;
 
 /**
- * Carousel slot for the 40 Day card.
- * Scale 1 stays 280. Above that, the day number and a wrapped
- * "Completed:" / "N%" line each get their own height so they sit
- * above the transport controls instead of painting over them.
+ * Scale passed to scaleDp for the day number, completion line, and duration.
+ * From 1 through 1.3 the type stays at the scale-1 sizes so the 280pt card
+ * still holds it. Above 1.3 it follows the live font scale. Below 1 it
+ * follows the live scale too, so a smaller system size stays smaller.
  */
-export function dayCardHeight(fontScale: number): number {
+export function dayCardTextScale(fontScale: number): number {
   const scale = resolvedFontScale(fontScale);
-  if (scale <= 1) return DAY_CARD_BASE_HEIGHT;
+  if (scale <= 1 || scale > DAY_CARD_FIXED_MAX_SCALE) return scale;
+  return 1;
+}
 
+function completionBlockHeight(textScale: number): number {
+  const line = scaleDp(COMPLETION_LINE_HEIGHT, textScale);
+  // Design size fits "Completed: 100%" on one line inside a 320dp card.
+  // Once the type grows past that, reserve a wrapped second line.
+  if (textScale <= 1) return line;
+  return line * 2 + COMPLETION_ROW_GAP;
+}
+
+function mediaControlsHeight(textScale: number): number {
+  const body =
+    MEDIA_BUTTON_ROW +
+    DURATION_MARGIN_TOP +
+    scaleDp(AUDIO_DURATION_LINE_HEIGHT, textScale) +
+    MEDIA_PADDING_BOTTOM;
+  return Math.max(MEDIA_CONTROLS_MIN_HEIGHT, body);
+}
+
+/**
+ * Height of the day number, completion line, and audio controls stacked
+ * inside the card. This is the content budget, not the carousel slot.
+ */
+export function dayCardContentHeight(fontScale: number): number {
+  const textScale = dayCardTextScale(fontScale);
+  return (
+    CARD_CONTENT_PADDING_TOP +
+    DAY_TITLE_BLOCK +
+    scaleDp(DAY_NUMBER_LINE_HEIGHT, textScale) +
+    completionBlockHeight(textScale) +
+    CARD_CONTENT_PADDING_BOTTOM +
+    mediaControlsHeight(textScale)
+  );
+}
+
+/**
+ * Height #41 assigned above scale 1. Kept as a ceiling so a later scale
+ * never makes the card taller than that build did at the same scale.
+ */
+function legacyDayCardHeight(scale: number): number {
   const height =
-    22 +
-    68 +
+    CARD_CONTENT_PADDING_TOP +
+    DAY_TITLE_BLOCK +
     scaleDp(DAY_NUMBER_LINE_HEIGHT, scale) +
     2 * scaleDp(COMPLETION_LINE_HEIGHT, scale) +
     84 +
@@ -66,18 +126,36 @@ export function dayCardHeight(fontScale: number): number {
   return Math.max(DAY_CARD_BASE_HEIGHT, Math.ceil(height));
 }
 
+/**
+ * Carousel slot for the 40 Day card.
+ * Scales 1 through 1.3 stay 280. Above 1.3 the slot grows to the content
+ * stack, and never past the #41 height at that same scale.
+ */
+export function dayCardHeight(fontScale: number): number {
+  const scale = resolvedFontScale(fontScale);
+  if (scale <= DAY_CARD_FIXED_MAX_SCALE) return DAY_CARD_BASE_HEIGHT;
+
+  const needed = Math.max(DAY_CARD_BASE_HEIGHT, Math.ceil(dayCardContentHeight(scale)));
+  return Math.min(needed, legacyDayCardHeight(scale));
+}
+
 export function dayCardType(fontScale: number): {
   dayNumberFontSize: number;
   dayNumberLineHeight: number;
   completionFontSize: number;
   completionLineHeight: number;
+  durationFontSize: number;
+  durationLineHeight: number;
   cardHeight: number;
 } {
+  const textScale = dayCardTextScale(fontScale);
   return {
-    dayNumberFontSize: scaleDp(DAY_NUMBER_FONT_SIZE, fontScale),
-    dayNumberLineHeight: scaleDp(DAY_NUMBER_LINE_HEIGHT, fontScale),
-    completionFontSize: scaleDp(COMPLETION_FONT_SIZE, fontScale),
-    completionLineHeight: scaleDp(COMPLETION_LINE_HEIGHT, fontScale),
+    dayNumberFontSize: scaleDp(DAY_NUMBER_FONT_SIZE, textScale),
+    dayNumberLineHeight: scaleDp(DAY_NUMBER_LINE_HEIGHT, textScale),
+    completionFontSize: scaleDp(COMPLETION_FONT_SIZE, textScale),
+    completionLineHeight: scaleDp(COMPLETION_LINE_HEIGHT, textScale),
+    durationFontSize: scaleDp(AUDIO_DURATION_FONT_SIZE, textScale),
+    durationLineHeight: scaleDp(AUDIO_DURATION_LINE_HEIGHT, textScale),
     cardHeight: dayCardHeight(fontScale),
   };
 }

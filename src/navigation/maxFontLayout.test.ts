@@ -2,11 +2,17 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { scaleDp } from '../utils/fontScale';
 import {
+  AUDIO_DURATION_LINE_HEIGHT,
+  COMPLETION_LINE_HEIGHT,
   DAY_CARD_BASE_HEIGHT,
+  DAY_CARD_FIXED_MAX_SCALE,
+  DAY_NUMBER_LINE_HEIGHT,
   TAB_LABEL_FIT_WIDTH,
   TAB_LABEL_FONT_SIZE,
   centeredWrappingRow,
+  dayCardContentHeight,
   dayCardHeight,
   dayCardType,
   spaceBetweenWrappingRow,
@@ -14,6 +20,19 @@ import {
   temptationsLabelWidth,
   wrappingItem,
 } from './maxFontLayout';
+
+/** Height #41 returned above scale 1. The card must not exceed this. */
+function heightAddedBy41(scale: number): number {
+  const height =
+    22 +
+    68 +
+    scaleDp(DAY_NUMBER_LINE_HEIGHT, scale) +
+    2 * scaleDp(COMPLETION_LINE_HEIGHT, scale) +
+    84 +
+    scaleDp(22, scale) +
+    16;
+  return Math.max(DAY_CARD_BASE_HEIGHT, Math.ceil(height));
+}
 
 const read = (rel: string) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
 
@@ -31,27 +50,51 @@ describe('max font row styles', () => {
 });
 
 describe('day card height', () => {
-  it('stays 280 at the default scale and grows once text can wrap onto the controls', () => {
-    assert.equal(dayCardHeight(1), DAY_CARD_BASE_HEIGHT);
+  it('stays 280 from scale 1 through 1.3 and grows only above that', () => {
+    for (const scale of [1, 1.1, 1.15, 1.2, 1.3]) {
+      assert.equal(dayCardHeight(scale), DAY_CARD_BASE_HEIGHT);
+      assert.ok(dayCardContentHeight(scale) <= DAY_CARD_BASE_HEIGHT);
+    }
     assert.equal(dayCardHeight(0.85), DAY_CARD_BASE_HEIGHT);
     assert.equal(dayCardHeight(0), DAY_CARD_BASE_HEIGHT);
     assert.equal(dayCardHeight(Number.NaN), DAY_CARD_BASE_HEIGHT);
+    assert.equal(DAY_CARD_FIXED_MAX_SCALE, 1.3);
 
+    const justAbove = dayCardHeight(1.31);
+    const atOneAndAHalf = dayCardHeight(1.5);
     const atLarge = dayCardHeight(2);
-    assert.ok(atLarge > DAY_CARD_BASE_HEIGHT);
-    assert.ok(dayCardHeight(1.3) > DAY_CARD_BASE_HEIGHT);
-    assert.ok(atLarge > dayCardHeight(1.3));
+    assert.ok(justAbove > DAY_CARD_BASE_HEIGHT);
+    assert.ok(atOneAndAHalf > justAbove);
+    assert.ok(atLarge > atOneAndAHalf);
+    assert.equal(atLarge, Math.ceil(dayCardContentHeight(2)));
+
+    for (const scale of [1.31, 1.5, 2, 3]) {
+      assert.ok(dayCardHeight(scale) > DAY_CARD_BASE_HEIGHT);
+      assert.ok(dayCardHeight(scale) <= heightAddedBy41(scale));
+      assert.ok(dayCardContentHeight(scale) <= dayCardHeight(scale));
+    }
 
     const typeAtDefault = dayCardType(1);
     assert.equal(typeAtDefault.dayNumberFontSize, 66);
     assert.equal(typeAtDefault.dayNumberLineHeight, 72);
     assert.equal(typeAtDefault.completionFontSize, 14);
     assert.equal(typeAtDefault.completionLineHeight, 18);
+    assert.equal(typeAtDefault.durationFontSize, 13);
     assert.equal(typeAtDefault.cardHeight, DAY_CARD_BASE_HEIGHT);
+
+    const typeAtModerate = dayCardType(1.3);
+    assert.equal(typeAtModerate.dayNumberFontSize, 66);
+    assert.equal(typeAtModerate.dayNumberLineHeight, 72);
+    assert.equal(typeAtModerate.completionFontSize, 14);
+    assert.equal(typeAtModerate.completionLineHeight, 18);
+    assert.equal(typeAtModerate.durationFontSize, 13);
+    assert.equal(typeAtModerate.cardHeight, DAY_CARD_BASE_HEIGHT);
 
     const typeAtLarge = dayCardType(2);
     assert.equal(typeAtLarge.dayNumberFontSize, 132);
     assert.equal(typeAtLarge.completionFontSize, 28);
+    assert.equal(typeAtLarge.durationFontSize, 26);
+    assert.equal(typeAtLarge.durationLineHeight, AUDIO_DURATION_LINE_HEIGHT * 2);
     assert.equal(typeAtLarge.cardHeight, atLarge);
   });
 });
