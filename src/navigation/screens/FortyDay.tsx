@@ -42,8 +42,8 @@ import BackwardIcon from '../../assets/icons/backward10';
 import Forward10Icon from '../../assets/icons/forward10';
 import CheckmarkIcon from '../../assets/icons/checkmark';
 import LinkIcon from '../../assets/icons/link';
-import { scaleDp } from '../../utils/fontScale';
-import { dayCardType } from '../maxFontLayout';
+import { resolvedFontScale } from '../../utils/fontScale';
+import { DAY_CARD_FIXED_MAX_SCALE, dayCardType } from '../maxFontLayout';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const CARD_WIDTH = SCREEN_WIDTH * 0.6;
@@ -418,7 +418,13 @@ export const FortyDay = () => {
                 {isCurrentItem && item.audioUrl && (
                   <Text
                     allowFontScaling={false}
-                    style={[styles.audioDuration, { fontSize: scaleDp(13, fontScale) }]}
+                    style={[
+                      styles.audioDuration,
+                      { fontSize: cardType.durationFontSize },
+                      resolvedFontScale(fontScale) > DAY_CARD_FIXED_MAX_SCALE
+                        ? { lineHeight: cardType.durationLineHeight }
+                        : null,
+                    ]}
                   >
                     {isItemAudioLoaded && !isItemLoading ? audioPlayer.remainingTime : '--:--'}
                   </Text>
