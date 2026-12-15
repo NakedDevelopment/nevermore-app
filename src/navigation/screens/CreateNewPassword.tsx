@@ -20,11 +20,15 @@ import { ScreenNames } from '../../constants/ScreenNames';
 import ArrowLeftIcon from '../../assets/icons/arrow-left';
 import CheckIcon from '../../assets/icons/check';
 import { updatePasswordRecovery } from '../../services/auth.service';
-import { showAppwriteError } from '../../services/notifications';
+import {
+  mapPasswordResetScreenError,
+  RESET_LINK_EXPIRED_MESSAGE,
+} from '../../services/passwordResetErrors';
 
 type RootStackParamList = {
   [ScreenNames.HOME_TABS]: undefined;
   [ScreenNames.SIGN_IN]: undefined;
+  [ScreenNames.FORGOT_PASSWORD]: undefined;
   [ScreenNames.CREATE_NEW_PASSWORD]: {
     userId?: string;
     secret?: string;
@@ -43,6 +47,7 @@ export const CreateNewPassword: React.FC = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [linkUnusable, setLinkUnusable] = useState(false);
 
   const userId = route.params?.userId;
   const secret = route.params?.secret;
@@ -89,8 +94,10 @@ export const CreateNewPassword: React.FC = () => {
           ]
         );
       } catch (error: unknown) {
-        showAppwriteError(error, { skipUnauthorized: true });
-        const errorMsg = error instanceof Error ? error.message : 'Failed to reset password. Please try again.';
+        const errorMsg = mapPasswordResetScreenError(error);
+        if (errorMsg === RESET_LINK_EXPIRED_MESSAGE) {
+          setLinkUnusable(true);
+        }
         setErrorMessage(errorMsg);
       } finally {
         setIsLoading(false);
@@ -102,6 +109,10 @@ export const CreateNewPassword: React.FC = () => {
 
   const handleBack = () => {
     navigation.goBack();
+  };
+
+  const handleRequestNewLink = () => {
+    navigation.navigate(ScreenNames.FORGOT_PASSWORD);
   };
 
   return (
@@ -154,6 +165,11 @@ export const CreateNewPassword: React.FC = () => {
               {errorMessage !== '' && (
                 <View style={styles.errorContainer}>
                   <Text style={styles.errorText}>{errorMessage}</Text>
+                  {linkUnusable && (
+                    <TouchableOpacity onPress={handleRequestNewLink} style={styles.requestNewLinkButton}>
+                      <Text style={styles.requestNewLinkText}>Forgot Password</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               )}
 
@@ -305,6 +321,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#ef4444',
     fontFamily: 'Roboto_400Regular',
+    textAlign: 'center',
+  },
+  requestNewLinkButton: {
+    marginTop: 12,
+    alignItems: 'center',
+  },
+  requestNewLinkText: {
+    fontSize: 14,
+    color: '#c4b5fd',
+    fontFamily: 'Roboto_500Medium',
     textAlign: 'center',
   },
 });

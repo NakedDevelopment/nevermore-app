@@ -1,10 +1,11 @@
-const { Client, Users, TablesDB, Query } = require('node-appwrite');
+const { Client, Account, Users, TablesDB, Query } = require('node-appwrite');
 const logic = require('./logic');
 
 // Guest-callable password reset. The dynamic execution key
 // (x-appwrite-key) carries this function's scopes from appwrite.config.json:
-// users.read (list by email), users.write (createToken, updatePrefs), and
-// rows.read (admin audience only: user_profiles by auth_id).
+// users.read (list by email), users.write (createToken, updatePrefs,
+// updatePassword, deleteSession), and rows.read (admin audience only:
+// user_profiles by auth_id).
 // APPWRITE_API_KEY is an optional override. Endpoint and project id are
 // injected by Appwrite.
 //
@@ -31,6 +32,68 @@ async function finishGeneric(res, startedAt) {
   return res.json(response.body, response.status);
 }
 
+async function confirmPasswordReset({ res, log, error, endpoint, projectId, serverKey, payload }) {
+  const input = logic.validateConfirmInput(payload);
+  if (!input.ok) {
+    const response = logic.confirmInvalidResponse();
+    return res.json(response.body, response.status);
+  }
+
+  if (!endpoint || !projectId || !serverKey) {
+    error('Password reset confirm is missing its Appwrite endpoint, project, or key');
+    const response = logic.confirmExchangeResponse('other');
+    return res.json(response.body, response.status);
+  }
+
+  // Keyless client: the secret is a users.createToken secret, proved by
+  // exchanging it. The session this creates stays on this client. The device
+  // never receives it. users.updatePassword does not need the old password,
+  // including for accounts that already have one.
+  let sessionId = '';
+  let exchangeError = null;
+  try {
+    const guest = new Client().setEndpoint(endpoint).setProject(projectId);
+    const session = await new Account(guest).createSession({
+      userId: input.userId,
+      secret: input.secret,
+    });
+    sessionId = session && typeof session.$id === 'string' ? session.$id : '';
+  } catch (err) {
+    exchangeError = err;
+  }
+
+  const decision = logic.decideConfirm({ sessionId, error: exchangeError });
+  if (!decision.updatePassword) {
+    log('Password reset confirm rejected: ' + decision.outcome);
+    const response = logic.confirmExchangeResponse(decision.outcome);
+    return res.json(response.body, response.status);
+  }
+
+  let updated = false;
+  try {
+    const users = new Users(new Client().setEndpoint(endpoint).setProject(projectId).setKey(serverKey));
+    await users.updatePassword({ userId: input.userId, password: input.password });
+    updated = true;
+  } catch (err) {
+    error(
+      'Password reset confirm could not set the password: ' +
+        logic.redactConfirmText(err && err.message, input.secret, input.password)
+    );
+  } finally {
+    if (decision.deleteSession && sessionId) {
+      try {
+        const users = new Users(new Client().setEndpoint(endpoint).setProject(projectId).setKey(serverKey));
+        await users.deleteSession({ userId: input.userId, sessionId });
+      } catch (deleteErr) {
+        error('Password reset confirm could not delete the temporary session');
+      }
+    }
+  }
+
+  const response = logic.confirmWriteResponse({ updated });
+  return res.json(response.body, response.status);
+}
+
 module.exports = async ({ req, res, log, error }) => {
   const startedAt = Date.now();
 
@@ -38,6 +101,25 @@ module.exports = async ({ req, res, log, error }) => {
   if (!parsed.ok) {
     const response = logic.publicResponse('invalid_json');
     return res.json(response.body, response.status);
+  }
+
+  if (logic.isConfirmRequest(parsed.payload)) {
+    const endpoint = process.env.APPWRITE_FUNCTION_API_ENDPOINT;
+    const projectId = process.env.APPWRITE_FUNCTION_PROJECT_ID;
+    const headerKey = req.headers && (req.headers['x-appwrite-key'] || req.headers['X-Appwrite-Key']);
+    const serverKey = logic.readServerKey({
+      envKey: process.env.APPWRITE_API_KEY,
+      headerKey,
+    });
+    return confirmPasswordReset({
+      res,
+      log,
+      error,
+      endpoint,
+      projectId,
+      serverKey,
+      payload: parsed.payload,
+    });
   }
 
   const input = logic.validateResetInput(parsed.payload);

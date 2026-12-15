@@ -267,3 +267,130 @@ test('unknown and ineligible coach both finish through the padded generic respon
   assert.match(recovery, /JSON\.stringify\(\{ email, deepLink \}\)/);
   assert.equal(recovery.includes('audience'), false);
 });
+
+test('confirm accepts a matching unused secret inside 15 minutes and rejects the other three', () => {
+  const now = 1_700_000_000_000;
+  const expireAt = now + logic.RESET_TOKEN_EXPIRE_SECONDS * 1000;
+  assert.equal(
+    logic.tokenLifetimeState({ secretMatches: true, used: false, expireAt, now }),
+    'valid'
+  );
+  assert.equal(
+    logic.tokenLifetimeState({ secretMatches: true, used: false, expireAt, now: expireAt - 1 }),
+    'valid'
+  );
+  assert.equal(
+    logic.tokenLifetimeState({ secretMatches: true, used: true, expireAt, now }),
+    'used'
+  );
+  assert.equal(
+    logic.tokenLifetimeState({ secretMatches: true, used: false, expireAt, now: expireAt }),
+    'expired'
+  );
+  assert.equal(
+    logic.tokenLifetimeState({ secretMatches: false, used: false, expireAt, now }),
+    'wrong_secret'
+  );
+
+  const valid = logic.decideConfirm({ sessionId: 'sess-1', error: null });
+  assert.deepEqual(valid, { outcome: 'valid', updatePassword: true, deleteSession: true });
+  assert.equal(logic.decideConfirm({ sessionId: '', error: null }).deleteSession, false);
+
+  const used = logic.decideConfirm({
+    sessionId: '',
+    error: { type: 'user_invalid_token', code: 401, message: 'Token already used' },
+  });
+  assert.equal(used.outcome, 'used');
+  assert.equal(used.updatePassword, false);
+  assert.equal(used.deleteSession, false);
+
+  const expired = logic.decideConfirm({
+    sessionId: '',
+    error: { type: 'user_invalid_token', code: 401, message: 'Token has expired' },
+  });
+  assert.equal(expired.outcome, 'expired');
+  assert.equal(expired.updatePassword, false);
+
+  const wrong = logic.decideConfirm({
+    sessionId: '',
+    error: { type: 'user_invalid_token', code: 401, message: 'Invalid token passed in the request.' },
+  });
+  assert.equal(wrong.outcome, 'wrong_secret');
+  assert.equal(wrong.updatePassword, false);
+
+  const credentials = logic.decideConfirm({
+    sessionId: '',
+    error: {
+      type: 'user_invalid_credentials',
+      code: 401,
+      message: 'Invalid credentials. Please check the email and password.',
+    },
+  });
+  assert.equal(credentials.outcome, 'wrong_secret');
+  assert.equal(credentials.updatePassword, false);
+
+  for (const outcome of ['used', 'expired', 'wrong_secret']) {
+    const response = logic.confirmExchangeResponse(outcome);
+    assert.equal(response.status, 401);
+    assert.equal(response.body.success, false);
+    assert.equal(response.body.reason, outcome);
+    assert.equal(response.body.message, 'This reset link has expired or was already used. Request a new one.');
+    assert.equal(JSON.stringify(response.body).includes('Invalid credentials'), false);
+  }
+
+  assert.deepEqual(logic.confirmWriteResponse({ updated: true }), {
+    status: 200,
+    body: { success: true },
+  });
+  const failedWrite = logic.confirmWriteResponse({ updated: false });
+  assert.equal(failedWrite.body.message, logic.CONFIRM_FAILED_MESSAGE);
+  assert.equal(JSON.stringify(failedWrite.body).includes('Invalid credentials'), false);
+});
+
+test('confirm input stays off the email send path and logs do not keep the secret', () => {
+  assert.equal(logic.isConfirmRequest({ email: 'a@b.co', deepLink: MOBILE_LINK }), false);
+  assert.equal(logic.isConfirmRequest({ action: 'confirm' }), true);
+  const ok = logic.validateConfirmInput({
+    action: 'confirm',
+    userId: ' user-1 ',
+    secret: ' abc ',
+    password: 'N3w-password',
+  });
+  assert.deepEqual(ok, { ok: true, userId: 'user-1', secret: 'abc', password: 'N3w-password' });
+  assert.equal(logic.validateConfirmInput({ action: 'confirm', userId: 'user-1' }).reason, 'invalid_confirm');
+  assert.equal(
+    logic.redactConfirmText('failed secret=abc password=N3w-password', 'abc', 'N3w-password'),
+    'failed secret=[redacted] password=[redacted]'
+  );
+
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const confirmAt = main.indexOf('async function confirmPasswordReset');
+  const handlerAt = main.indexOf('module.exports');
+  const confirmFn = main.slice(confirmAt, handlerAt);
+  assert.ok(confirmAt > 0 && confirmAt < handlerAt);
+  assert.match(confirmFn, /new Account\(guest\)\.createSession\(\{/);
+  assert.match(confirmFn, /users\.updatePassword\(\{/);
+  assert.match(confirmFn, /users\.deleteSession\(\{/);
+  assert.equal(confirmFn.includes('oldPassword'), false);
+  assert.equal(confirmFn.includes('finishGeneric'), false);
+  assert.equal(confirmFn.includes('.updatePassword(password)'), false);
+  const guestStart = confirmFn.indexOf('const guest = new Client()');
+  const sessionAt = confirmFn.indexOf('createSession');
+  assert.equal(confirmFn.slice(guestStart, sessionAt).includes('setKey'), false);
+  assert.match(confirmFn, /Password reset confirm rejected: ' \+ decision\.outcome/);
+
+  const routeAt = main.indexOf('isConfirmRequest');
+  const sendAt = main.indexOf('validateResetInput');
+  assert.ok(routeAt > handlerAt && routeAt < sendAt);
+
+  const config = fs.readFileSync(path.join(__dirname, '../../../appwrite.config.json'), 'utf8');
+  const parsed = JSON.parse(config);
+  const fn = parsed.functions.find((entry) => entry.name === 'send-password-reset-email');
+  assert.deepEqual(fn.variables.map((entry) => entry.key), [
+    'BREVO_API_KEY',
+    'BREVO_PASSWORD_RESET_TEMPLATE_ID',
+    'APPWRITE_API_KEY',
+    'APPWRITE_FUNCTION_API_ENDPOINT',
+    'APPWRITE_FUNCTION_PROJECT_ID',
+  ]);
+});

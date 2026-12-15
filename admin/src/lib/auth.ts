@@ -4,6 +4,7 @@ import type { Models } from "appwrite";
 import type { User } from "../types";
 import { showAppwriteError } from "./notifications";
 import { isUnauthorizedError } from "./errorHandler";
+import { mapPasswordResetScreenError } from "./passwordResetErrors";
 import { resolveAdminAppwriteId } from "./appwriteIds";
 
 const DATABASE_ID = import.meta.env.VITE_APPWRITE_DATABASE_ID || '';
@@ -248,33 +249,52 @@ export const createPasswordRecovery = async (
 };
 
 /**
- * Update password using recovery (userId and secret from recovery link)
+ * Confirm the reset on the server. The link secret is a users.createToken
+ * secret, not an account recovery secret, so updateRecovery does not apply.
+ * The function sets the password with no old password and does not return a
+ * session, so this browser never signs in during the attempt.
  */
 export const updatePasswordRecovery = async (
   userId: string,
   secret: string,
   password: string
 ): Promise<void> => {
+  const functionId = resolveAdminAppwriteId(
+    'VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID',
+    import.meta.env.VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID
+  );
+  if (!functionId) {
+    const mapped = new Error(mapPasswordResetScreenError(
+      new Error('VITE_APPWRITE_PASSWORD_RESET_FUNCTION_ID is not configured. Please check your .env file.')
+    ));
+    showAppwriteError(mapped, { skipUnauthorized: true });
+    throw mapped;
+  }
+
   try {
-    // Clear any existing sessions before password reset to avoid conflicts
+    const execution = await functions.createExecution({
+      functionId,
+      body: JSON.stringify({ action: 'confirm', userId, secret, password }),
+      async: false,
+    });
+
+    let result: { success?: boolean; message?: string; reason?: string } = {};
     try {
-      await account.deleteSession({sessionId: "current"});
+      result = execution.responseBody ? JSON.parse(execution.responseBody) : {};
     } catch {
-      // Ignore if no session exists
+      throw new Error(mapPasswordResetScreenError(null));
     }
-    
-    // The function issues a generic Appwrite token (users.createToken), not a
-    // recovery secret, so account.updateRecovery() no longer applies. Sign in
-    // with the token, set the new password, then drop the session so the user
-    // signs back in with the new credentials. Mirrors the mobile app.
-    await account.createSession({ userId, secret });
-    await account.updatePassword({ password });
-    await account.deleteSession({ sessionId: "current" });
+
+    if (execution.responseStatusCode >= 400 || !result.success) {
+      throw new Error(mapPasswordResetScreenError({
+        message: result.message,
+        reason: result.reason,
+      }));
+    }
   } catch (error: unknown) {
-    // Show notification for password update errors
-    showAppwriteError(error, { skipUnauthorized: true });
-    // Just throw the error as-is
-    throw error;
+    const mapped = new Error(mapPasswordResetScreenError(error));
+    showAppwriteError(mapped, { skipUnauthorized: true });
+    throw mapped;
   }
 };
 

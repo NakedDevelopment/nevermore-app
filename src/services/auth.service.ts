@@ -4,6 +4,7 @@ import type { Models } from "react-native-appwrite";
 import type { User } from "../types";
 import { showAppwriteError } from "./notifications";
 import { isUnauthorizedError } from "./errorHandler";
+import { mapPasswordResetScreenError } from "./passwordResetErrors";
 import { userProfileService } from "./userProfile.service";
 import { MAGIC_URL_LINK, PASSWORD_RESET_LINK } from "../constants/deepLinks";
 
@@ -163,30 +164,44 @@ export const createPasswordRecovery = async (
   }
 };
 
-// Consumes the token issued by the send-password-reset-email function: logs the
-// user in with it (same mechanism as magic-URL sign-in), sets the new password,
-// then ends that session so the user signs back in with their new credentials.
+// Confirms the users.createToken secret on the server. The function sets the
+// password with the server Users API (no old password) and deletes the
+// temporary session it opened. This client never calls createSession, so a
+// failed reset cannot leave a session on the device.
 export const updatePasswordRecovery = async (
   userId: string,
   secret: string,
   password: string
 ): Promise<void> => {
-  try {
-    const existingSession = await getCurrentSession();
-    if (existingSession) {
-      try {
-        await account.deleteSession('current');
-      } catch (deleteError) {
-        // Ignore delete errors
-      }
-    }
+  if (!appwriteConfig.passwordResetFunctionId) {
+    throw new Error(mapPasswordResetScreenError(
+      new Error('APPWRITE_PASSWORD_RESET_FUNCTION_ID is not configured. Please check your .env file.')
+    ));
+  }
 
-    await account.createSession({ userId, secret });
-    await account.updatePassword(password);
-    await account.deleteSession('current');
+  let execution;
+  try {
+    execution = await functions.createExecution({
+      functionId: appwriteConfig.passwordResetFunctionId,
+      body: JSON.stringify({ action: 'confirm', userId, secret, password }),
+      async: false,
+    });
   } catch (error: unknown) {
-    showAppwriteError(error, { skipUnauthorized: true });
-    throw error;
+    throw new Error(mapPasswordResetScreenError(error));
+  }
+
+  let result: { success?: boolean; message?: string; reason?: string } = {};
+  try {
+    result = execution.responseBody ? JSON.parse(execution.responseBody) : {};
+  } catch {
+    throw new Error(mapPasswordResetScreenError(null));
+  }
+
+  if (execution.responseStatusCode >= 400 || !result.success) {
+    throw new Error(mapPasswordResetScreenError({
+      message: result.message,
+      reason: result.reason,
+    }));
   }
 };
 
