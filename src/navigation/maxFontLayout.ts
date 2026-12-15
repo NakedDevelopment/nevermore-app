@@ -40,11 +40,18 @@ export function scaledFont(baseFontSize: number, fontScale: number): TextStyle {
 
 export const DAY_CARD_BASE_HEIGHT = 280;
 /**
- * Largest font scale that still uses the 280pt card. iOS Larger Text's
- * biggest non-accessibility step and Android's 130% font size both land here.
- * Above this, the card grows with the text.
+ * Largest font scale that still uses the 280pt card.
+ * RN 0.81.5 reports 1.353 for iOS xxxLarge, the biggest non-accessibility
+ * Larger Text step (Android 130% is 1.3 and sits inside this). Above this
+ * the card grows with the text.
  */
-export const DAY_CARD_FIXED_MAX_SCALE = 1.3;
+export const DAY_CARD_FIXED_MAX_SCALE = 1.353;
+/**
+ * Accessibility size where the day-card type catches the live font scale.
+ * The ramp starts at 1 on the xxxLarge cutoff and reaches the live scale
+ * here, so the card does not step when text first leaves the 280pt slot.
+ */
+export const DAY_CARD_TEXT_CATCHUP_SCALE = 3;
 export const DAY_NUMBER_FONT_SIZE = 66;
 export const DAY_NUMBER_LINE_HEIGHT = 72;
 export const COMPLETION_FONT_SIZE = 14;
@@ -65,15 +72,27 @@ const DURATION_MARGIN_TOP = 6;
 const MEDIA_PADDING_BOTTOM = 12;
 
 /**
+ * How fast type grows after xxxLarge. Chosen so textScale is 1 at the cutoff
+ * and equals the live font scale at DAY_CARD_TEXT_CATCHUP_SCALE.
+ */
+function dayCardTextRamp(scale: number): number {
+  const span = DAY_CARD_TEXT_CATCHUP_SCALE - DAY_CARD_FIXED_MAX_SCALE;
+  const gain = (DAY_CARD_TEXT_CATCHUP_SCALE - 1) / span;
+  return 1 + (scale - DAY_CARD_FIXED_MAX_SCALE) * gain;
+}
+
+/**
  * Scale passed to scaleDp for the day number, completion line, and duration.
- * From 1 through 1.3 the type stays at the scale-1 sizes so the 280pt card
- * still holds it. Above 1.3 it follows the live font scale. Below 1 it
- * follows the live scale too, so a smaller system size stays smaller.
+ * From 1 through xxxLarge (1.353) the type stays at the scale-1 sizes so the
+ * 280pt card still holds it. Above that it ramps from 1 and meets the live
+ * font scale at DAY_CARD_TEXT_CATCHUP_SCALE, then follows it. Below 1 it
+ * follows the live scale, so a smaller system size stays smaller.
  */
 export function dayCardTextScale(fontScale: number): number {
   const scale = resolvedFontScale(fontScale);
-  if (scale <= 1 || scale > DAY_CARD_FIXED_MAX_SCALE) return scale;
-  return 1;
+  if (scale <= 1) return scale;
+  if (scale <= DAY_CARD_FIXED_MAX_SCALE) return 1;
+  return Math.min(scale, dayCardTextRamp(scale));
 }
 
 function completionBlockHeight(textScale: number): number {
@@ -128,8 +147,8 @@ function legacyDayCardHeight(scale: number): number {
 
 /**
  * Carousel slot for the 40 Day card.
- * Scales 1 through 1.3 stay 280. Above 1.3 the slot grows to the content
- * stack, and never past the #41 height at that same scale.
+ * Scales 1 through iOS xxxLarge (1.353) stay 280. Above that the slot grows
+ * with the ramped content stack, and never past the #41 height at that scale.
  */
 export function dayCardHeight(fontScale: number): number {
   const scale = resolvedFontScale(fontScale);
