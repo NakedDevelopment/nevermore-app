@@ -21,9 +21,14 @@ import {
 import ChevronLeftIcon from '../../assets/icons/chevron-left';
 import CheckIcon from '../../assets/icons/check';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { supportService, SupportReason } from '../../services/support.service';
+import { supportService } from '../../services/support.service';
 import { useUserProfile } from '../../hooks/useUserProfile';
 import { ScreenNames } from '../../constants/ScreenNames';
+import {
+  HELP_SUPPORT_MAX_CHARACTERS,
+  HELP_SUPPORT_REASONS,
+  sendHelpSupportMessage,
+} from './helpSupportSubmit';
 
 type HelpSupportRouteParams = {
   [ScreenNames.HELP_SUPPORT]: {
@@ -54,23 +59,6 @@ const Checkbox: React.FC<CheckboxProps> = ({ label, checked, onToggle }) => {
   );
 };
 
-// Map UI reason labels to enum values
-const REASON_MAP: Record<string, SupportReason> = {
-  'Technical Issue/Bug': 'bug-issue',
-  'Feedback': 'feedback',
-  'Feature Request': 'feature-request',
-  'Inappropriate Content': 'inappropriate-content',
-  'Other': 'other',
-};
-
-const REASONS = [
-  'Technical Issue/Bug',
-  'Feedback',
-  'Feature Request',
-  'Inappropriate Content',
-  'Other',
-] as const;
-
 export const HelpSupport: React.FC = () => {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<HelpSupportRouteParams, typeof ScreenNames.HELP_SUPPORT>>();
@@ -79,7 +67,7 @@ export const HelpSupport: React.FC = () => {
   const [selectedReason, setSelectedReason] = useState<string>(preSelectedReason || 'Technical Issue/Bug');
   const [message, setMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const maxCharacters = 1000;
+  const maxCharacters = HELP_SUPPORT_MAX_CHARACTERS;
 
   const width = Dimensions.get('window').width;
   const bg = useImage(require('../../assets/gradient.png'));
@@ -101,30 +89,23 @@ export const HelpSupport: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const reasonEnum = REASON_MAP[selectedReason] || 'other';
-
-      await supportService.createSupportTicket({
-        message: message.trim(),
-        reason: reasonEnum,
+      const result = await sendHelpSupportMessage({
+        selectedReason,
+        message,
         userProfileId: profile?.$id,
+        createSupportTicket: (params) => supportService.createSupportTicket(params),
       });
 
-      Alert.alert(
-        'Thank You',
-        'Your message has been sent. We will respond within 3-5 business days.',
-        [
+      if (result.alert.goBack) {
+        Alert.alert(result.alert.title, result.alert.message, [
           {
             text: 'OK',
             onPress: () => navigation.goBack(),
           },
-        ]
-      );
-    } catch (error: any) {
-      console.error('Error creating support ticket:', error);
-      Alert.alert(
-        'Error',
-        error.message || 'Failed to send your message. Please try again.'
-      );
+        ]);
+      } else {
+        Alert.alert(result.alert.title, result.alert.message);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -174,7 +155,7 @@ export const HelpSupport: React.FC = () => {
             <Text style={styles.sectionLabel}>Select reason(s):</Text>
 
             <View style={styles.checkboxList}>
-              {REASONS.map((reason) => (
+              {HELP_SUPPORT_REASONS.map((reason) => (
                 <Checkbox
                   key={reason}
                   label={reason}
@@ -198,7 +179,7 @@ export const HelpSupport: React.FC = () => {
                 multiline
                 maxLength={maxCharacters}
                 value={message}
-                onChangeText={setMessage}
+                onChangeText={(text) => setMessage(text.slice(0, maxCharacters))}
                 textAlignVertical="top"
                 scrollEnabled
               />
