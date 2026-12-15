@@ -1,6 +1,7 @@
 import { ID, Models, Query } from 'react-native-appwrite';
 import { tablesDB } from './appwrite.config';
 import { APPWRITE_DATABASE_ID, APPWRITE_SUPPORT_COLLECTION_ID } from '@env';
+import { SUPPORT_MESSAGE_MAX_CHARACTERS, supportMessageWithinCap } from './supportLimits';
 
 
 export type SupportReason = 
@@ -59,6 +60,13 @@ class SupportService {
     reason,
     userProfileId,
   }: CreateSupportTicketParams): Promise<Models.Document> {
+    const trimmed = message.trim();
+    if (!supportMessageWithinCap(trimmed)) {
+      throw new Error(
+        `Message must be ${SUPPORT_MESSAGE_MAX_CHARACTERS.toLocaleString('en-US')} characters or fewer.`
+      );
+    }
+
     try {
       this.validateConfig();
       const rowId = ID.unique();
@@ -69,7 +77,7 @@ class SupportService {
         rowId,
         data: {
           status: 'new',
-          message: message.trim(),
+          message: trimmed,
           reason: reason || null,
           userProfile: userProfileId || null,
         },

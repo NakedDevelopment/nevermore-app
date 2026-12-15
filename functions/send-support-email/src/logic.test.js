@@ -1,0 +1,258 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const logic = require('./logic');
+
+const NOW = Date.parse('2026-12-15T11:17:00.000Z');
+const MESSAGE = 'The audio stops on day 3.';
+const USER_EMAIL = 'ada@example.com';
+const SECRET = 'xkeysib-not-a-real-key';
+
+function supportRow(overrides = {}) {
+  return {
+    $id: 'ticket-1',
+    $databaseId: '6912007500389741ee0f',
+    $tableId: 'support',
+    $createdAt: '2026-12-15T11:17:00.000Z',
+    status: 'new',
+    message: MESSAGE,
+    reason: 'bug-issue',
+    userProfile: 'profile-1',
+    ...overrides,
+  };
+}
+
+function baseInput(overrides = {}) {
+  return {
+    parsedEvent: logic.parseCreateEvent(
+      'tablesdb.6912007500389741ee0f.tables.support.rows.ticket-1.create'
+    ),
+    row: supportRow(),
+    configuredTableId: 'support',
+    eventUserId: 'user-1',
+    profile: { $id: 'profile-1', auth_id: 'user-1', full_name: 'Ada Lovelace' },
+    realUserIds: ['user-1'],
+    user: { $id: 'user-1', email: USER_EMAIL, name: 'Ada Lovelace' },
+    recentRows: [supportRow()],
+    nowMs: NOW,
+    rateLimitAvailable: true,
+    inbox: undefined,
+    ...overrides,
+  };
+}
+
+test('default recipient is the interim inbox and a set variable wins', () => {
+  assert.equal(logic.inboxRecipient(undefined), 'nevermoreapp@gmail.com');
+  assert.equal(logic.inboxRecipient(''), 'nevermoreapp@gmail.com');
+  assert.equal(logic.inboxRecipient('   '), 'nevermoreapp@gmail.com');
+  assert.equal(logic.inboxRecipient(' support@nevermoreapp.com '), 'support@nevermoreapp.com');
+  assert.equal(logic.DEFAULT_INBOX_EMAIL, 'nevermoreapp@gmail.com');
+});
+
+test('reply-to is the user email and the sender is the existing Brevo sender', () => {
+  const plan = logic.planSupportEmail(baseInput());
+  assert.equal(plan.action, 'send');
+  assert.equal(plan.brevoBody.replyTo.email, USER_EMAIL);
+  assert.equal(plan.brevoBody.sender.email, logic.DEFAULT_SENDER_EMAIL);
+  assert.equal(plan.brevoBody.sender.email, 'louis@nevermoreapp.com');
+  assert.equal(plan.brevoBody.to[0].email, 'nevermoreapp@gmail.com');
+  assert.equal(plan.email.replyTo, USER_EMAIL);
+  assert.match(plan.email.text, /Email: ada@example\.com/);
+  assert.equal(JSON.stringify(plan.brevoBody).includes(SECRET), false);
+});
+
+test('custom inbox is the only recipient and does not replace reply-to', () => {
+  const plan = logic.planSupportEmail(baseInput({ inbox: 'louis@nevermoreapp.com' }));
+  assert.equal(plan.brevoBody.to[0].email, 'louis@nevermoreapp.com');
+  assert.equal(plan.brevoBody.replyTo.email, USER_EMAIL);
+});
+
+test('signed-in check accepts the event user or a real profile user, and rejects a mismatch', () => {
+  assert.deepEqual(
+    logic.resolveSignedInUser({ eventUserId: 'user-1', profileAuthId: '', realUserIds: ['user-1'] }),
+    { ok: true, reason: 'event_user', userId: 'user-1' }
+  );
+  assert.deepEqual(
+    logic.resolveSignedInUser({ eventUserId: '', profileAuthId: 'user-1', realUserIds: ['user-1'] }),
+    { ok: true, reason: 'profile_user', userId: 'user-1' }
+  );
+  assert.equal(
+    logic.resolveSignedInUser({ eventUserId: '', profileAuthId: '', realUserIds: [] }).reason,
+    'not_signed_in'
+  );
+  assert.equal(
+    logic.resolveSignedInUser({ eventUserId: 'guest', profileAuthId: 'missing', realUserIds: [] }).reason,
+    'user_mismatch'
+  );
+  assert.equal(
+    logic.resolveSignedInUser({ eventUserId: 'ghost', profileAuthId: '', realUserIds: ['other'] }).reason,
+    'not_signed_in'
+  );
+
+  const guest = logic.planSupportEmail(baseInput({
+    eventUserId: '',
+    profile: null,
+    realUserIds: [],
+    user: null,
+  }));
+  assert.equal(guest.action, 'skip');
+  assert.equal(guest.deleteRow, false);
+  assert.match(guest.log, /reason=not_signed_in/);
+  assert.equal(guest.log.includes(MESSAGE), false);
+  assert.equal(guest.log.includes(USER_EMAIL), false);
+
+  const profileOnly = logic.planSupportEmail(baseInput({
+    eventUserId: '',
+    realUserIds: ['user-1'],
+  }));
+  assert.equal(profileOnly.action, 'send');
+
+  const mismatch = logic.planSupportEmail(baseInput({
+    eventUserId: 'user-1',
+    profile: { $id: 'profile-1', auth_id: 'user-2', full_name: 'Ada' },
+    realUserIds: ['user-1', 'user-2'],
+  }));
+  assert.equal(mismatch.action, 'skip');
+  assert.match(mismatch.log, /reason=user_mismatch/);
+  assert.equal(mismatch.deleteRow, false);
+});
+
+test('message cap truncates at 2000 and still sends', () => {
+  assert.equal(logic.MESSAGE_MAX_CHARACTERS, 2000);
+  const exact = logic.capMessage('a'.repeat(2000));
+  assert.equal(exact.truncated, false);
+  assert.equal(exact.text.length, 2000);
+
+  const over = logic.capMessage(`${'a'.repeat(2000)}Z`);
+  assert.equal(over.truncated, true);
+  assert.equal(over.text.length, 2000);
+  assert.equal(over.text.includes('Z'), false);
+
+  const plan = logic.planSupportEmail(baseInput({
+    row: supportRow({ message: `${'b'.repeat(2000)}TAIL` }),
+  }));
+  assert.equal(plan.action, 'send');
+  assert.equal(plan.truncated, true);
+  assert.match(plan.email.text, /Message: b{2000}/);
+  assert.equal(plan.email.text.includes('TAIL'), false);
+});
+
+test('hourly cap counts support rows in the last hour, including this one', () => {
+  const stamps = [0, 1, 2, 3, 4].map((minutes) => NOW - minutes * 60 * 1000);
+  const five = stamps.map((stamp, index) => supportRow({
+    $id: index === 0 ? 'ticket-1' : `older-${index}`,
+    $createdAt: new Date(stamp).toISOString(),
+  }));
+  assert.equal(logic.countRecentTickets(five, NOW, 'ticket-1'), 5);
+  assert.equal(logic.withinHourlyCap(5), true);
+  assert.equal(logic.planSupportEmail(baseInput({ recentRows: five })).action, 'send');
+
+  const six = five.concat([supportRow({
+    $id: 'older-5',
+    $createdAt: new Date(NOW - 10 * 60 * 1000).toISOString(),
+  })]);
+  assert.equal(logic.countRecentTickets(six, NOW, 'ticket-1'), 6);
+  assert.equal(logic.withinHourlyCap(6), false);
+  const capped = logic.planSupportEmail(baseInput({ recentRows: six }));
+  assert.equal(capped.action, 'skip');
+  assert.match(capped.log, /reason=hourly_cap/);
+  assert.equal(capped.deleteRow, false);
+  assert.equal(capped.blockRow, false);
+  assert.equal(capped.log.includes(MESSAGE), false);
+
+  const expired = supportRow({
+    $id: 'old',
+    $createdAt: new Date(NOW - logic.HOUR_MS - 1000).toISOString(),
+  });
+  const fourPlusCurrentMissing = five.slice(1);
+  assert.equal(logic.countRecentTickets([expired, ...fourPlusCurrentMissing], NOW, 'ticket-1'), 5);
+  assert.equal(
+    logic.planSupportEmail(baseInput({
+      recentRows: [expired, ...fourPlusCurrentMissing],
+    })).action,
+    'send'
+  );
+});
+
+test('a send failure keeps the row and the log has no message, email, or secret', () => {
+  const kept = logic.afterSendFailure();
+  assert.deepEqual(kept, { deleteRow: false, blockRow: false, status: 200, emailed: false });
+
+  const line = logic.failureLog({ ticketId: 'ticket-1', statusCode: 502 });
+  assert.equal(line, 'support email send failed ticket=ticket-1 status=502');
+  assert.equal(line.includes(MESSAGE), false);
+  assert.equal(line.includes(USER_EMAIL), false);
+  assert.equal(line.includes('@'), false);
+  assert.equal(line.includes(SECRET), false);
+  assert.equal(logic.failureLog({ ticketId: USER_EMAIL, statusCode: 500 }).includes('@'), false);
+
+  const unavailable = logic.planSupportEmail(baseInput({ rateLimitAvailable: false }));
+  assert.equal(unavailable.action, 'skip');
+  assert.equal(unavailable.deleteRow, false);
+  assert.match(unavailable.log, /reason=rate_limit_unavailable/);
+});
+
+test('email includes the support fields and says when platform or version was not stored', () => {
+  const plan = logic.planSupportEmail(baseInput());
+  const text = plan.email.text;
+  assert.match(text, /Reason: bug-issue/);
+  assert.match(text, new RegExp(`Message: ${MESSAGE}`));
+  assert.match(text, /Name: Ada Lovelace/);
+  assert.match(text, /Platform: not recorded/);
+  assert.match(text, /App version: not recorded/);
+  assert.match(text, /Ticket id: ticket-1/);
+  assert.match(text, /Date\/time \(PT\): Dec 15, 2026, 3:17 AM PST/);
+
+  const withDevice = logic.planSupportEmail(baseInput({
+    row: supportRow({ platform: 'ios', appVersion: '1.0.4' }),
+  }));
+  assert.match(withDevice.email.text, /Platform: ios/);
+  assert.match(withDevice.email.text, /App version: 1\.0\.4/);
+
+  const summer = logic.formatPacificDateTime('2026-07-15T10:17:00.000Z');
+  assert.equal(summer, 'Jul 15, 2026, 3:17 AM PDT');
+});
+
+test('only a support-row create event is eligible', () => {
+  assert.equal(logic.planSupportEmail(baseInput({
+    parsedEvent: logic.parseCreateEvent('tablesdb.db.tables.content.rows.row-9.create'),
+  })).action, 'ignore');
+  assert.equal(logic.planSupportEmail(baseInput({ parsedEvent: null })).action, 'ignore');
+  assert.equal(
+    logic.parseCreateEvent('databases.db.collections.support.documents.ticket-1.create').tableId,
+    'support'
+  );
+  const legacy = logic.planSupportEmail(baseInput({
+    parsedEvent: logic.parseCreateEvent('databases.db.tables.support.rows.ticket-1.create'),
+  }));
+  assert.equal(legacy.action, 'send');
+});
+
+test('main never deletes the row and logs failures without the Brevo body', () => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  assert.equal(main.includes('deleteRow'), false);
+  assert.equal(main.includes('deleteDocument'), false);
+  assert.equal(main.includes('updateRow'), false);
+  assert.equal(main.includes('emailResponse.text'), false);
+  assert.equal(main.includes('err.message'), false);
+  assert.match(main, /BREVO_API_KEY/);
+  assert.match(main, /SUPPORT_INBOX_EMAIL/);
+  assert.match(main, /afterSendFailure/);
+  assert.match(main, /failureLog/);
+  assert.match(main, /https:\/\/api\.brevo\.com\/v3\/smtp\/email/);
+
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../appwrite.config.json'), 'utf8'));
+  const fn = config.functions.find((entry) => entry.$id === 'send-support-email');
+  assert.equal(fn.name, 'send-support-email');
+  assert.equal(fn.runtime, 'node-22');
+  assert.deepEqual(fn.execute, []);
+  assert.deepEqual(fn.events, ['tablesdb.*.tables.support.rows.*.create']);
+  assert.deepEqual(fn.scopes, ['rows.read', 'users.read']);
+  assert.deepEqual(fn.variables.map((variable) => variable.key), ['BREVO_API_KEY', 'SUPPORT_INBOX_EMAIL']);
+  for (const variable of fn.variables) {
+    assert.equal(Object.hasOwn(variable, 'value'), false);
+  }
+  assert.equal(JSON.stringify(fn).includes(SECRET), false);
+  assert.equal(JSON.stringify(fn).includes('xkeysib'), false);
+});
