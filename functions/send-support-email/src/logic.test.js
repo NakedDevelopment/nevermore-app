@@ -229,6 +229,36 @@ test('only a support-row create event is eligible', () => {
   assert.equal(legacy.action, 'send');
 });
 
+test('parseEventRow accepts a JSON string or an object and rejects the rest', () => {
+  const row = supportRow();
+  assert.equal(logic.parseEventRow(row), row);
+  const fromString = logic.parseEventRow(JSON.stringify(row));
+  assert.equal(fromString.$id, row.$id);
+  assert.equal(fromString.message, MESSAGE);
+  assert.equal(logic.parseEventRow('[]'), null);
+  assert.equal(logic.parseEventRow([]), null);
+  assert.equal(logic.parseEventRow(''), null);
+  assert.equal(logic.parseEventRow('   '), null);
+  assert.equal(logic.parseEventRow(null), null);
+  assert.equal(logic.parseEventRow(undefined), null);
+  assert.equal(logic.parseEventRow('{'), null);
+  assert.equal(logic.parseEventRow('null'), null);
+
+  const fromText = logic.parseEventRow(
+    logic.readExecutionBody({ bodyText: JSON.stringify(row), body: { $id: 'other' } })
+  );
+  assert.equal(fromText.$id, 'ticket-1');
+  assert.equal(logic.parseEventRow(logic.readExecutionBody({ body: row })), row);
+  assert.equal(logic.parseEventRow(logic.readExecutionBody({ bodyText: '', body: row })), row);
+  assert.equal(
+    logic.parseEventRow(logic.readExecutionBody({ bodyText: '[]', body: row })),
+    null
+  );
+
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  assert.match(main, /logic\.parseEventRow\(logic\.readExecutionBody\(req\)\)/);
+});
+
 test('main never deletes the row and logs failures without the Brevo body', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   assert.equal(main.includes('deleteRow'), false);
