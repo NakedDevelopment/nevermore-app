@@ -5,6 +5,10 @@ import { PasswordInput } from '../components/PasswordInput';
 import { Button } from '../components/Button';
 import CheckSmallIcon from '../assets/icons/check-small';
 import { updatePasswordRecovery } from '../lib/auth';
+import {
+  mapPasswordResetScreenError,
+  RESET_LINK_EXPIRED_MESSAGE,
+} from '../lib/passwordResetErrors';
 
 interface ValidationRule {
   id: string;
@@ -45,6 +49,7 @@ export const CreateNewPassword = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [linkUnusable, setLinkUnusable] = useState(false);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -89,14 +94,10 @@ export const CreateNewPassword = () => {
         replace: true // Replace history to prevent going back to reset page
       });
     } catch (error: unknown) {
-      // Get error message directly from Appwrite error
-      const errorMessage = error instanceof Error 
-        ? error.message 
-        : (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string')
-        ? error.message
-        : (typeof error === 'string')
-        ? error
-        : 'Failed to update password. Please try again.';
+      const errorMessage = mapPasswordResetScreenError(error);
+      if (errorMessage === RESET_LINK_EXPIRED_MESSAGE) {
+        setLinkUnusable(true);
+      }
       setError(errorMessage);
     } finally {
       setIsLoading(false);
@@ -200,7 +201,7 @@ export const CreateNewPassword = () => {
             </form>
 
             {/* Link to request new recovery if invalid */}
-            {(!userId || !secret) && (
+            {(linkUnusable || !userId || !secret) && (
               <div className="mt-4 text-center">
                 <Link
                   to="/forgot-password"

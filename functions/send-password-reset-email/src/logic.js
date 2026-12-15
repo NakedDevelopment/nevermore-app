@@ -20,11 +20,22 @@ const PASSWORD_RESET_PREF_KEY = 'passwordResetSentAt';
  * Appwrite Users.createToken length is 4–128 characters. 64 is inside that
  * range. 900 seconds is the platform default (15 minutes) and is inside the
  * allowed expire range (60 seconds through the project long-login limit).
- * The mobile and admin clients pass `secret` straight into
- * account.createSession with no length check of their own.
+ * Confirm exchanges this secret with account.createSession on a keyless
+ * client. That call is not an account recovery secret, so
+ * account.updateRecovery does not apply. Appwrite stores the token itself
+ * (hashed) and deletes it when the exchange succeeds. That deletion is the
+ * used marker. Nothing in our tables records it, and no column is added.
  */
 const RESET_TOKEN_LENGTH = 64;
 const RESET_TOKEN_EXPIRE_SECONDS = 900;
+
+const CONFIRM_ACTION = 'confirm';
+
+/** Shown for a used link, an expired link, and a secret that does not match. */
+const RESET_LINK_EXPIRED_MESSAGE =
+  'This reset link has expired or was already used. Request a new one.';
+
+const CONFIRM_FAILED_MESSAGE = 'Failed to reset password. Please try again.';
 
 /**
  * Exact origin + path strings today's clients put in `deepLink`.
@@ -271,6 +282,121 @@ function parseTemplateId(raw) {
   return value;
 }
 
+function isConfirmRequest(payload) {
+  return isRecord(payload) && payload.action === CONFIRM_ACTION;
+}
+
+/**
+ * Confirm carries userId, secret, and the new password. It never takes an
+ * email, so this path cannot widen the send-side enumeration checks.
+ */
+function validateConfirmInput(payload) {
+  if (!isConfirmRequest(payload)) {
+    return { ok: false, reason: 'not_confirm' };
+  }
+  const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+  const secret = typeof payload.secret === 'string' ? payload.secret.trim() : '';
+  const password = typeof payload.password === 'string' ? payload.password : '';
+  if (!userId || userId.length > 36 || !secret || secret.length > 256 || !password || password.length > 256) {
+    return { ok: false, reason: 'invalid_confirm' };
+  }
+  return { ok: true, userId, secret, password };
+}
+
+/**
+ * Same rules Appwrite applies to a users.createToken row: the secret must
+ * match, the row must not already have been exchanged, and `now` must be
+ * inside the expire instant. `expireAt` is milliseconds.
+ */
+function tokenLifetimeState({ secretMatches, used, expireAt, now }) {
+  if (secretMatches !== true) return 'wrong_secret';
+  if (used === true) return 'used';
+  if (typeof expireAt !== 'number' || typeof now !== 'number') return 'expired';
+  if (!Number.isFinite(expireAt) || !Number.isFinite(now) || now >= expireAt) return 'expired';
+  return 'valid';
+}
+
+/**
+ * Live createSession failures. Appwrite returns one 401 user_invalid_token
+ * ("Invalid token passed in the request.") for a wrong secret, a deleted
+ * (already used) token, and an expired token. Distinct wording still maps
+ * onto used or expired when a response actually says so.
+ */
+function classifyTokenExchange(error) {
+  if (!isRecord(error)) return 'other';
+  const type = typeof error.type === 'string' ? error.type : '';
+  const message = typeof error.message === 'string' ? error.message : '';
+  const code = typeof error.code === 'number' ? error.code : null;
+  const lower = message.toLowerCase();
+  const tokenFailure =
+    type === 'user_invalid_token' ||
+    type === 'user_invalid_credentials' ||
+    code === 401 ||
+    lower.includes('invalid token') ||
+    lower.includes('invalid credentials') ||
+    lower.includes('expired') ||
+    lower.includes('already used');
+  if (!tokenFailure) return 'other';
+  if (lower.includes('expired')) return 'expired';
+  if (lower.includes('already used') || lower.includes('already been used')) return 'used';
+  return 'wrong_secret';
+}
+
+function decideConfirm({ sessionId, error }) {
+  if (!error) {
+    return {
+      outcome: 'valid',
+      updatePassword: true,
+      deleteSession: typeof sessionId === 'string' && sessionId.length > 0,
+    };
+  }
+  const outcome = classifyTokenExchange(error);
+  return { outcome, updatePassword: false, deleteSession: false };
+}
+
+function confirmInvalidResponse() {
+  return {
+    status: 400,
+    body: { success: false, reason: 'invalid_confirm', message: 'userId, secret, and password are required' },
+  };
+}
+
+function confirmExchangeResponse(outcome) {
+  if (outcome === 'used' || outcome === 'expired' || outcome === 'wrong_secret') {
+    return {
+      status: 401,
+      body: {
+        success: false,
+        reason: outcome,
+        message: RESET_LINK_EXPIRED_MESSAGE,
+      },
+    };
+  }
+  return {
+    status: 500,
+    body: { success: false, reason: 'confirm_failed', message: CONFIRM_FAILED_MESSAGE },
+  };
+}
+
+function confirmWriteResponse({ updated }) {
+  if (updated) {
+    return { status: 200, body: { success: true } };
+  }
+  return {
+    status: 500,
+    body: { success: false, reason: 'password_update_failed', message: CONFIRM_FAILED_MESSAGE },
+  };
+}
+
+function redactConfirmText(text, secret, password) {
+  let out = text == null ? '' : String(text);
+  if (typeof secret === 'string' && secret) out = out.split(secret).join('[redacted]');
+  if (typeof password === 'string' && password && password !== secret) {
+    out = out.split(password).join('[redacted]');
+  }
+  return out.slice(0, 500);
+}
+
 module.exports = {
   MIN_RESPONSE_MS,
   RESET_COOLDOWN_MS,
@@ -279,6 +405,9 @@ module.exports = {
   PASSWORD_RESET_PREF_KEY,
   RESET_TOKEN_LENGTH,
   RESET_TOKEN_EXPIRE_SECONDS,
+  CONFIRM_ACTION,
+  RESET_LINK_EXPIRED_MESSAGE,
+  CONFIRM_FAILED_MESSAGE,
   ALLOWED_RESET_DEEP_LINKS,
   GENERIC_SUCCESS_BODY,
   DEFAULT_DATABASE_ID,
@@ -302,4 +431,13 @@ module.exports = {
   buildResetRedirect,
   readServerKey,
   parseTemplateId,
+  isConfirmRequest,
+  validateConfirmInput,
+  tokenLifetimeState,
+  classifyTokenExchange,
+  decideConfirm,
+  confirmInvalidResponse,
+  confirmExchangeResponse,
+  confirmWriteResponse,
+  redactConfirmText,
 };
