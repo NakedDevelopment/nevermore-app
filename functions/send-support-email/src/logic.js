@@ -48,6 +48,17 @@ function headerValue(headers, name) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+/**
+ * Same body shapes as send-password-reset-email: a non-empty req.bodyText
+ * is the raw string; otherwise use req.body (string or already-parsed object).
+ */
+function readExecutionBody(req) {
+  const bodyText = req && req.bodyText;
+  if (typeof bodyText === 'string' && bodyText !== '') return bodyText;
+  if (!req) return undefined;
+  return req.body;
+}
+
 function parseEventRow(raw) {
   if (isRecord(raw)) return raw;
   if (typeof raw !== 'string' || raw.trim() === '') return null;
@@ -378,6 +389,7 @@ module.exports = {
   PLATFORM_KEYS,
   APP_VERSION_KEYS,
   headerValue,
+  readExecutionBody,
   parseEventRow,
   parseCreateEvent,
   rowTableId,

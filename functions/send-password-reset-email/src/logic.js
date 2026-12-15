@@ -80,7 +80,32 @@ function isRecord(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isPlainObject(value) {
+  if (!isRecord(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Appwrite's Node runtime parses an application/json execution into req.body
+ * and keeps the raw string on req.bodyText. Clients send a JSON string.
+ * A non-empty bodyText is the raw payload; otherwise use req.body.
+ */
+function readExecutionBody(req) {
+  const bodyText = req && req.bodyText;
+  if (typeof bodyText === 'string' && bodyText !== '') return bodyText;
+  if (!req) return undefined;
+  return req.body;
+}
+
+/**
+ * A string is JSON.parse'd. A plain object is the payload as-is.
+ * Arrays, null, empty input, and invalid JSON stay rejected.
+ */
 function parseBody(raw) {
+  if (isPlainObject(raw)) {
+    return { ok: true, payload: raw };
+  }
   if (typeof raw !== 'string' || raw === '') {
     return { ok: false };
   }
@@ -412,6 +437,7 @@ module.exports = {
   GENERIC_SUCCESS_BODY,
   DEFAULT_DATABASE_ID,
   DEFAULT_USER_PROFILES_TABLE_ID,
+  readExecutionBody,
   parseBody,
   normalizeEmail,
   isPlausibleEmail,

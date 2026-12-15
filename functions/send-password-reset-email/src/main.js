@@ -97,7 +97,7 @@ async function confirmPasswordReset({ res, log, error, endpoint, projectId, serv
 module.exports = async ({ req, res, log, error }) => {
   const startedAt = Date.now();
 
-  const parsed = logic.parseBody(req.body);
+  const parsed = logic.parseBody(logic.readExecutionBody(req));
   if (!parsed.ok) {
     const response = logic.publicResponse('invalid_json');
     return res.json(response.body, response.status);

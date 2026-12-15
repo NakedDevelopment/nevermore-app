@@ -238,11 +238,136 @@ test('parseBody and template id stay strict', () => {
     ok: true,
     payload: { email: 'a@b.co' },
   });
+
+  const source = { email: 'a@b.co', action: 'confirm' };
+  const asObject = logic.parseBody(source);
+  assert.equal(asObject.ok, true);
+  assert.equal(asObject.payload, source);
+  assert.equal(logic.parseBody([]).ok, false);
+  assert.equal(logic.parseBody('null').ok, false);
+  assert.equal(logic.parseBody(null).ok, false);
+  assert.equal(logic.parseBody(undefined).ok, false);
+  assert.equal(logic.parseBody('not-json').ok, false);
+  assert.equal(logic.parseBody(42).ok, false);
+  assert.equal(logic.parseBody(new Date()).ok, false);
+  assert.deepEqual(logic.parseBody('{}'), { ok: true, payload: {} });
+
   assert.equal(logic.parseTemplateId('12'), 12);
   assert.equal(logic.parseTemplateId('1.5'), null);
   assert.equal(logic.parseTemplateId(''), null);
   assert.equal(logic.parseTemplateId('0'), null);
   assert.equal(logic.parseTemplateId(undefined), null);
+});
+
+test('body object and bodyText string both reach the confirm path', () => {
+  const confirm = {
+    action: 'confirm',
+    userId: 'user-1',
+    secret: 'secret-1',
+    password: 'N3w-password',
+  };
+
+  function reachesConfirm(req) {
+    const parsed = logic.parseBody(logic.readExecutionBody(req));
+    return (
+      parsed.ok === true &&
+      logic.isConfirmRequest(parsed.payload) &&
+      logic.validateConfirmInput(parsed.payload).ok === true
+    );
+  }
+
+  assert.equal(reachesConfirm({ body: confirm }), true);
+  assert.equal(reachesConfirm({ bodyText: JSON.stringify(confirm) }), true);
+  assert.equal(reachesConfirm({ bodyText: JSON.stringify(confirm), body: confirm }), true);
+  assert.equal(
+    reachesConfirm({
+      bodyText: JSON.stringify(confirm),
+      body: { email: 'a@b.co', deepLink: MOBILE_LINK },
+    }),
+    true
+  );
+  assert.equal(reachesConfirm({ bodyText: '', body: confirm }), true);
+  assert.equal(reachesConfirm({ bodyText: '{', body: confirm }), false);
+  assert.equal(reachesConfirm({ body: [confirm] }), false);
+  assert.equal(reachesConfirm({ body: '' }), false);
+  assert.equal(reachesConfirm({ body: null }), false);
+
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const handlerAt = main.indexOf('module.exports');
+  const readAt = main.indexOf('logic.parseBody(logic.readExecutionBody(req))');
+  const routeAt = main.indexOf('logic.isConfirmRequest(parsed.payload)', readAt);
+  assert.ok(readAt > handlerAt);
+  assert.ok(routeAt > readAt);
+});
+
+test('handler reaches confirm for an object body and a bodyText string', async () => {
+  const Module = require('module');
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'node-appwrite') {
+      return {
+        Client: class Client {
+          setEndpoint() {
+            return this;
+          }
+          setProject() {
+            return this;
+          }
+          setKey() {
+            return this;
+          }
+        },
+        Account: class Account {},
+        Users: class Users {},
+        TablesDB: class TablesDB {},
+        Query: {},
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    const handler = require('./main');
+    async function respond(req) {
+      let captured;
+      await handler({
+        req: { headers: {}, ...req },
+        res: {
+          json(body, status) {
+            captured = { body, status };
+            return captured;
+          },
+        },
+        log() {},
+        error() {},
+      });
+      return captured;
+    }
+
+    const fromObject = await respond({ body: { action: 'confirm' } });
+    assert.equal(fromObject.status, 400);
+    assert.equal(fromObject.body.reason, 'invalid_confirm');
+
+    const fromText = await respond({
+      bodyText: JSON.stringify({ action: 'confirm' }),
+      body: { email: 'a@b.co', deepLink: MOBILE_LINK },
+    });
+    assert.equal(fromText.status, 400);
+    assert.equal(fromText.body.reason, 'invalid_confirm');
+
+    const fromBoth = await respond({
+      bodyText: JSON.stringify({ action: 'confirm' }),
+      body: { action: 'confirm' },
+    });
+    assert.equal(fromBoth.body.reason, 'invalid_confirm');
+
+    const rejected = await respond({ body: { action: 'confirm' }, bodyText: '[]' });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.body.message, 'Invalid JSON payload');
+    assert.equal(Object.hasOwn(rejected.body, 'reason'), false);
+  } finally {
+    Module._load = originalLoad;
+  }
 });
 
 test('unknown and ineligible coach both finish through the padded generic response', () => {

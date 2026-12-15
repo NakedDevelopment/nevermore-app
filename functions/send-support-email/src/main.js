@@ -53,7 +53,7 @@ module.exports = async ({ req, res, log, error }) => {
 
 async function deliverSupportEmail({ req, log, error, env }) {
   const headers = (req && req.headers) || {};
-  const row = logic.parseEventRow(req && req.body);
+  const row = logic.parseEventRow(logic.readExecutionBody(req));
   const parsedEvent = logic.parseCreateEvent(logic.headerValue(headers, 'x-appwrite-event'));
   const configuredTableId = logic.supportTableId(env);
   const ticketId = row && typeof row.$id === 'string' ? row.$id : '';
