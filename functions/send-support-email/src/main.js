@@ -66,7 +66,11 @@ async function deliverSupportEmail({ req, log, error, env }) {
   const projectId = env.APPWRITE_FUNCTION_PROJECT_ID;
   const serverKey = readServerKey(env, headers);
   if (!endpoint || !projectId || !serverKey) {
-    error(logic.skipLog({ ticketId, reason: 'not_configured' }));
+    error(logic.skipLog({
+      ticketId,
+      reason: 'not_configured',
+      label: row && typeof row.reason === 'string' ? row.reason : '',
+    }));
     return keptResponse();
   }
 
@@ -153,7 +157,11 @@ async function deliverSupportEmail({ req, log, error, env }) {
 
   const brevoApiKey = typeof env.BREVO_API_KEY === 'string' ? env.BREVO_API_KEY.trim() : '';
   if (!brevoApiKey) {
-    error(logic.skipLog({ ticketId, reason: 'email_not_configured' }));
+    error(logic.skipLog({
+      ticketId,
+      reason: 'email_not_configured',
+      label: row && typeof row.reason === 'string' ? row.reason : '',
+    }));
     return keptResponse();
   }
 

@@ -259,6 +259,125 @@ test('parseEventRow accepts a JSON string or an object and rejects the rest', ()
   assert.match(main, /logic\.parseEventRow\(logic\.readExecutionBody\(req\)\)/);
 });
 
+test('subject is the reason, capped and header-safe, and the body is unchanged', () => {
+  const plan = logic.planSupportEmail(baseInput({
+    row: supportRow({ $id: 'abc123', reason: '  Feedback  ' }),
+  }));
+  assert.equal(plan.action, 'send');
+  assert.equal(plan.email.subject, 'Nevermore support: Feedback (abc123)');
+  assert.equal(plan.brevoBody.subject, 'Nevermore support: Feedback (abc123)');
+  assert.match(plan.email.text, /Reason: Feedback/);
+  assert.match(plan.email.text, new RegExp(`Message: ${MESSAGE.replace('.', '\\.')}`));
+
+  const empty = logic.planSupportEmail(baseInput({
+    row: supportRow({ reason: ' \r\n\t ' }),
+  }));
+  assert.equal(empty.email.subject, 'Nevermore support: Help and Support (ticket-1)');
+  assert.match(empty.email.text, /Reason: not recorded/);
+
+  const injected = `Feedback\r\nBcc: ${USER_EMAIL}\n\u0000`;
+  const stripped = logic.planSupportEmail(baseInput({
+    row: supportRow({ reason: injected }),
+  }));
+  assert.equal(stripped.email.subject.includes('\r'), false);
+  assert.equal(stripped.email.subject.includes('\n'), false);
+  assert.equal(stripped.email.subject.includes('\u0000'), false);
+  assert.equal(
+    stripped.email.subject,
+    `Nevermore support: Feedback Bcc: ${USER_EMAIL} (ticket-1)`
+  );
+  assert.equal(stripped.email.text.split('\n')[0], 'Reason: Feedback\r');
+
+  const longReason = `Feedback ${'y'.repeat(80)}`;
+  const longPlan = logic.planSupportEmail(baseInput({
+    row: supportRow({ reason: longReason }),
+  }));
+  assert.equal(
+    longPlan.email.subject,
+    `Nevermore support: ${longReason.slice(0, 40)} (ticket-1)`
+  );
+  assert.equal(longPlan.email.text.split('\n')[0], `Reason: ${longReason.slice(0, 80)}`);
+});
+
+test('skip logs name the skip in plain English and never include an email address', () => {
+  const stamps = [0, 1, 2, 3, 4, 5].map((minutes) => NOW - minutes * 60 * 1000);
+  const six = stamps.map((stamp, index) => supportRow({
+    $id: index === 0 ? 'ticket-1' : `older-${index}`,
+    $createdAt: new Date(stamp).toISOString(),
+    reason: 'Feedback',
+  }));
+  const capped = logic.planSupportEmail(baseInput({
+    row: supportRow({ reason: 'Feedback' }),
+    recentRows: six,
+  }));
+  assert.equal(
+    capped.log,
+    'support email skipped ticket=ticket-1 reason=hourly_cap (same account already sent 5+ in the last hour) label=Feedback'
+  );
+
+  const missingProfile = logic.planSupportEmail(baseInput({
+    row: supportRow({ userProfile: '   ', reason: 'Feedback' }),
+  }));
+  assert.equal(
+    missingProfile.log,
+    'support email skipped ticket=ticket-1 reason=missing_user_profile (support row has no user profile) label=Feedback'
+  );
+
+  const missingEmail = logic.planSupportEmail(baseInput({
+    user: { $id: 'user-1', email: '   ', name: 'Ada Lovelace' },
+    row: supportRow({ reason: 'Feedback' }),
+  }));
+  assert.equal(
+    missingEmail.log,
+    'support email skipped ticket=ticket-1 reason=missing_user_email (signed-in account has no email address) label=Feedback'
+  );
+
+  const explanations = [
+    ['hourly_cap', 'same account already sent 5+ in the last hour'],
+    ['missing_user_profile', 'support row has no user profile'],
+    ['missing_user_email', 'signed-in account has no email address'],
+    ['not_signed_in', 'no signed-in account for this event'],
+    ['user_mismatch', 'event user does not match the profile account'],
+    ['empty_message', 'support message is empty'],
+    ['rate_limit_unavailable', 'hourly send cap could not be checked'],
+    ['not_configured', 'Appwrite endpoint, project, or key is missing'],
+    ['email_not_configured', 'email provider key is not set'],
+  ];
+  for (const [code, plain] of explanations) {
+    const line = logic.skipLog({
+      ticketId: 'ticket-1',
+      reason: code,
+      label: `Feedback\r\n${USER_EMAIL}`,
+    });
+    assert.equal(
+      line,
+      `support email skipped ticket=ticket-1 reason=${code} (${plain}) label=Feedback`
+    );
+    assert.equal(line.includes(USER_EMAIL), false);
+    assert.equal(line.includes('@'), false);
+    assert.equal(line.includes(MESSAGE), false);
+    assert.equal(line.includes('Ada Lovelace'), false);
+    assert.equal(line.includes('\n'), false);
+    assert.equal(line.includes('\r'), false);
+  }
+
+  for (const plan of [capped, missingProfile, missingEmail]) {
+    assert.equal(plan.log.includes(USER_EMAIL), false);
+    assert.equal(plan.log.includes('@'), false);
+    assert.equal(plan.log.includes(MESSAGE), false);
+    assert.equal(plan.log.includes('Ada Lovelace'), false);
+  }
+
+  const emailLabel = logic.skipLog({
+    ticketId: USER_EMAIL,
+    reason: 'not_signed_in',
+    label: USER_EMAIL,
+  });
+  assert.equal(emailLabel.includes('@'), false);
+  assert.equal(emailLabel.includes(USER_EMAIL), false);
+  assert.match(emailLabel, /label=none/);
+});
+
 test('main never deletes the row and logs failures without the Brevo body', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   assert.equal(main.includes('deleteRow'), false);
