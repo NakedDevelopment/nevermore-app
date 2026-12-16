@@ -21,16 +21,20 @@ export type RegistrationDecision =
   | { log: false };
 
 /**
- * Email-and-password sign-up with no invitation link stays "email".
- * A pending invitation link means this authentication is that link's first
- * sign-in, so the one event is "invitation". A magic session with no
- * invitation link is "magic_link".
+ * Email-and-password sign-up with no invitation stays "email".
+ * A pending /invite link or an invitation code typed by hand means this
+ * authentication is that invitation's first sign-in, so the one event is
+ * "invitation". A magic session with neither is "magic_link".
  */
 export function registrationMethodFor(input: {
   kind: RegistrationKind;
   invitationLinkPending: boolean;
+  /** True when the account is being created with an invitation code typed by hand. */
+  typedInvitationPending?: boolean;
 }): RegistrationMethod {
-  if (input.invitationLinkPending) return REGISTRATION_METHODS.invitation;
+  if (input.invitationLinkPending || input.typedInvitationPending) {
+    return REGISTRATION_METHODS.invitation;
+  }
   if (input.kind === 'magic_session') return REGISTRATION_METHODS.magicLink;
   return REGISTRATION_METHODS.email;
 }

@@ -2,12 +2,10 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { userProfileService } from '../services/userProfile.service';
 import { getCurrentUser } from '../services/auth.service';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
-const PURPOSE_STORAGE_KEY = '@nevermore:user_purpose';
+import { readPurpose, type StoredPurpose } from '../store/userPurpose';
 
 type InputState = 'default' | 'error' | 'success' | 'checking';
-type PurposeType = 'seek-help' | 'help-someone';
+type PurposeType = StoredPurpose;
 
 interface UseNicknameReturn {
   nickname: string;
@@ -30,12 +28,18 @@ export function useNickname(): UseNicknameReturn {
   const { user } = useAuthStore();
 
   useEffect(() => {
-    AsyncStorage.getItem(PURPOSE_STORAGE_KEY).then((value) => {
-      if (value === 'seek-help' || value === 'help-someone') {
-        setStoredPurpose(value);
-      }
-    });
-  }, []);
+    let cancelled = false;
+    readPurpose()
+      .then((value) => {
+        if (!cancelled) setStoredPurpose(value);
+      })
+      .catch(() => {
+        if (!cancelled) setStoredPurpose(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.$id]);
 
   // Prefill nickname if it was already set previously.
   useEffect(() => {
@@ -97,17 +101,13 @@ export function useNickname(): UseNicknameReturn {
         throw new Error('User profile not found');
       }
 
-      // Get user type from stored purpose
-      const purpose = await AsyncStorage.getItem(PURPOSE_STORAGE_KEY);
+      const purpose = await readPurpose();
       const userType = purpose === 'seek-help' ? 'patient' : 'coach';
 
       await userProfileService.updateUserProfile(userProfile.$id, {
         nickname: nickname.trim(),
         type: userType,
       });
-
-      // Clear the purpose from storage after saving
-      await AsyncStorage.removeItem(PURPOSE_STORAGE_KEY);
 
       setIsLoading(false);
     } catch (error: any) {
@@ -129,16 +129,12 @@ export function useNickname(): UseNicknameReturn {
       const userProfile = await userProfileService.getUserProfileByAuthId(currentUser.$id);
       
       if (userProfile && userProfile.$id) {
-        // Get user type from stored purpose even when skipping nickname
-        const purpose = await AsyncStorage.getItem(PURPOSE_STORAGE_KEY);
+        const purpose = await readPurpose();
         const userType = purpose === 'seek-help' ? 'patient' : 'coach';
 
         await userProfileService.updateUserProfile(userProfile.$id, {
           type: userType,
         });
-
-        // Clear the purpose from storage after saving
-        await AsyncStorage.removeItem(PURPOSE_STORAGE_KEY);
       }
     } catch (error) {
       console.error('Error updating user type on skip:', error);

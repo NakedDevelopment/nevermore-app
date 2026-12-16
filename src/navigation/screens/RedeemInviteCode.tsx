@@ -278,7 +278,7 @@ export function RedeemInviteCode() {
       // Store the canonical code from the record, not the user's raw input,
       // so casing/whitespace differences can't cause a mismatch when
       // authStore redeems it after sign-up/sign-in.
-      usePendingInviteStore.getState().setCode(result.code);
+      usePendingInviteStore.getState().setCode(result.code, result.kind);
       return true;
     } catch (error) {
       reportUnconfiguredCodeCheck(error);

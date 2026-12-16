@@ -9,6 +9,7 @@ import {
   sharedAccessActiveAfterRefresh,
   sharedAccessStatusAfterLookupFailure,
   storedSubscriptionBlocksSharedAccess,
+  entitlementProbeForIdentifiedUser,
   subscriptionStatusToPersist,
   type EntitlementProbeDeps,
 } from './subscriptionStatusSync';
@@ -17,6 +18,18 @@ async function persistedStatus(deps: EntitlementProbeDeps) {
   const probe = await probeEntitlement(deps);
   return subscriptionStatusToPersist(probe);
 }
+
+describe('identified RevenueCat user', () => {
+  it('does not treat a failed logIn as the customer still cached on the device', () => {
+    const missed = entitlementProbeForIdentifiedUser(null);
+    assert.deepEqual(missed, { kind: 'failed' });
+    assert.equal(subscriptionStatusToPersist(missed), null);
+    assert.deepEqual(
+      entitlementProbeForIdentifiedUser({ kind: 'confirmed', hasActiveEntitlement: true }),
+      { kind: 'confirmed', hasActiveEntitlement: true },
+    );
+  });
+});
 
 describe('subscription status persistence', () => {
   it('leaves the stored status unchanged when RevenueCat throws', async () => {
@@ -173,7 +186,8 @@ describe('subscription status write is wired off the confirmed probe', () => {
     const checkBody = store.slice(checkStart, checkEnd);
 
     assert.ok(checkStart >= 0 && checkEnd > checkStart);
-    assert.match(checkBody, /probeCurrentEntitlement\(/);
+    assert.match(checkBody, /entitlementProbeForIdentifiedUser\(/);
+    assert.doesNotMatch(checkBody, /probeCurrentEntitlement\(/);
     assert.match(checkBody, /persistConfirmedEntitlement\(probe\)/);
     assert.match(store, /subscriptionStatusToPersist\(probe, grant\)/);
     assert.match(store, /lookupGrantForCurrentUser/);

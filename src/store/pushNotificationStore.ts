@@ -1,6 +1,28 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { createUserScopedPersist } from './userScopedPersist';
+
+export const PUSH_NOTIFICATION_STORAGE_KEY = 'push-notification-storage';
+
+const pushPersist = createUserScopedPersist({
+  legacyKey: PUSH_NOTIFICATION_STORAGE_KEY,
+  storage: {
+    getItem: (key) => AsyncStorage.getItem(key),
+    setItem: (key, value) => AsyncStorage.setItem(key, value),
+    removeItem: (key) => AsyncStorage.removeItem(key),
+  },
+});
+
+const signedOutPush = {
+  optInScreenCompleted: false,
+  notificationsEnabled: false,
+  optedInAt: null as string | null,
+  deliveryHour: null as number | null,
+  deliveryMinute: null as number | null,
+  nextMessageDay: 1,
+  scheduledNotificationIds: [] as string[],
+};
 
 interface PushNotificationState {
   optInScreenCompleted: boolean;
@@ -52,8 +74,22 @@ export const usePushNotificationStore = create<PushNotificationState>()(
         }),
     }),
     {
-      name: 'push-notification-storage',
-      storage: createJSONStorage(() => AsyncStorage),
+      name: PUSH_NOTIFICATION_STORAGE_KEY,
+      storage: createJSONStorage(() => pushPersist.storage),
+      skipHydration: true,
     }
   )
 );
+
+export async function bindPushNotificationsToUser(userId: string | null): Promise<void> {
+  await pushPersist.bind(userId, {
+    resetLocal: () => {
+      usePushNotificationStore.setState(signedOutPush);
+    },
+    rehydrate: () => usePushNotificationStore.persist.rehydrate(),
+  });
+}
+
+export async function forgetPushNotifications(userId: string): Promise<void> {
+  await pushPersist.forget(userId);
+}

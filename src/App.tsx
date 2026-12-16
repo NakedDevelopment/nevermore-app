@@ -85,6 +85,8 @@ function AppContent() {
     if (cinzelFontsLoaded && robotoFontsLoaded && assetsLoaded) {
       initAuth();
       iapService.setSubscriptionUpdater((value: boolean) => {
+        const session = useAuthStore.getState();
+        if (!session.isAuthenticated || !session.user?.$id) return;
         useSubscriptionStore.getState().setSubscribed(value);
       });
       iapService.init().then(() => {

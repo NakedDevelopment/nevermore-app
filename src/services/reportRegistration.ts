@@ -9,6 +9,7 @@ import {
 export async function reportRegistration(input: {
   kind: RegistrationKind;
   invitationLinkPending: boolean;
+  typedInvitationPending?: boolean;
   userId: string;
   profileExisted: boolean;
 }): Promise<void> {
@@ -17,6 +18,7 @@ export async function reportRegistration(input: {
     const method = registrationMethodFor({
       kind: input.kind,
       invitationLinkPending: input.invitationLinkPending,
+      typedInvitationPending: input.typedInvitationPending,
     });
     const decision = decideRegistrationEvent(method, {
       userId: input.userId,
