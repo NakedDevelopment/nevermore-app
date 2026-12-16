@@ -167,29 +167,40 @@ export function createUserScopedPersist(options: {
       rehydrate: () => Promise<unknown> | unknown;
     },
   ): Promise<boolean> => {
+    // checkAuth() binds again on screens such as InviteSend. Resetting the
+    // same user suspends writes, clears memory, then rehydrates the previous
+    // blob, so a step change made while that bind runs is lost.
+    if (nextUserId !== null && nextUserId === userId) {
+      return false;
+    }
+
     let migratedLegacy = false;
+    // Read and migrate while the previous user is still bound and writes are
+    // still allowed, so a change made during this await is stored for them.
+    // Overlapping binds wait on `tail`, so this decision sees that result.
+    if (nextUserId) {
+      const [legacy, owner, scoped] = await Promise.all([
+        options.storage.getItem(options.legacyKey),
+        options.storage.getItem(legacyOwnerStorageKey(options.legacyKey)),
+        options.storage.getItem(scopedPersistKey(options.legacyKey, nextUserId)),
+      ]);
+      const plan = planScopeForUser(options.legacyKey, nextUserId, {
+        legacy,
+        owner,
+        scoped,
+      });
+      migratedLegacy = plan.migratedLegacy;
+      for (const write of plan.writes) {
+        await options.storage.setItem(write.key, write.value);
+      }
+      for (const key of plan.deletes) {
+        await options.storage.removeItem(key);
+      }
+    }
+
     suspendWrites += 1;
     try {
       userId = nextUserId;
-      if (nextUserId) {
-        const [legacy, owner, scoped] = await Promise.all([
-          options.storage.getItem(options.legacyKey),
-          options.storage.getItem(legacyOwnerStorageKey(options.legacyKey)),
-          options.storage.getItem(scopedPersistKey(options.legacyKey, nextUserId)),
-        ]);
-        const plan = planScopeForUser(options.legacyKey, nextUserId, {
-          legacy,
-          owner,
-          scoped,
-        });
-        migratedLegacy = plan.migratedLegacy;
-        for (const write of plan.writes) {
-          await options.storage.setItem(write.key, write.value);
-        }
-        for (const key of plan.deletes) {
-          await options.storage.removeItem(key);
-        }
-      }
       actions.resetLocal();
     } finally {
       suspendWrites -= 1;
