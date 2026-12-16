@@ -218,17 +218,20 @@ describe('resolveFortyDayProgress', () => {
 
 describe('auth wiring', () => {
   const auth = fs.readFileSync(path.join(__dirname, 'authStore.ts'), 'utf8');
+  const helperStart = auth.indexOf('async function bindLocalDataToUser');
+  const helperEnd = auth.indexOf('async function forgetLocalData');
+  const helper = auth.slice(helperStart, helperEnd);
 
   it('rebinds 40-day progress and bookmarks on every signed-in session', () => {
+    assert.match(helper, /bindFortyDayProgressToUser\(userId\)/);
+    assert.match(helper, /bindBookmarksToUser\(userId\)/);
     const sessions = ['signUp: async', 'signIn: async', 'checkAuth: async', 'createMagicURLSession: async'];
     for (const method of sessions) {
       const start = auth.indexOf(method);
       assert.ok(start >= 0, method);
       const next = auth.indexOf('hydrateProgressFromBackend', start);
-      const bind = auth.indexOf('bindFortyDayProgressToUser(user.$id)', start);
-      const bookmarks = auth.indexOf('bindBookmarksToUser(user.$id)', start);
+      const bind = auth.indexOf('bindLocalDataToUser(user.$id)', start);
       assert.ok(bind > start && bind < next, method);
-      assert.ok(bookmarks > start && bookmarks < next, method);
     }
   });
 
@@ -236,8 +239,9 @@ describe('auth wiring', () => {
     const start = auth.indexOf('signOut: async');
     const end = auth.indexOf('deleteAccount: async');
     const signOut = auth.slice(start, end);
-    assert.match(signOut, /bindFortyDayProgressToUser\(null\)/);
-    assert.match(signOut, /bindBookmarksToUser\(null\)/);
+    assert.match(signOut, /bindLocalDataToUser\(null\)/);
+    assert.match(helper, /bindFortyDayProgressToUser\(userId\)/);
+    assert.match(helper, /bindBookmarksToUser\(userId\)/);
     assert.doesNotMatch(signOut, /clearProgress\(/);
     assert.doesNotMatch(signOut, /clearBookmarks\(/);
   });

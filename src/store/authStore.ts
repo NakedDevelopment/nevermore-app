@@ -3,13 +3,14 @@ import { Models } from 'react-native-appwrite';
 import * as authService from '../services/auth.service';
 import { useBookmarkStore, bindBookmarksToUser, forgetBookmarks } from './bookmarkStore';
 import { useFortyDayStore, bindFortyDayProgressToUser, forgetFortyDayProgress } from './fortyDayStore';
-import { useOnboardingStore } from './onboardingStore';
-import { useTrialStore, syncTrialFromUserProfile } from './trialStore';
+import { useOnboardingStore, bindOnboardingToUser, forgetOnboarding } from './onboardingStore';
+import { useTrialStore, bindTrialToUser, forgetTrial, syncTrialFromUserProfile } from './trialStore';
 import { useSharedAccessStore } from './sharedAccessStore';
 import { useAdminAccessStore } from './adminAccessStore';
 import { useSubscriptionStore } from './subscriptionStore';
-import { usePushNotificationStore } from './pushNotificationStore';
-import { logoutOneSignal } from '../services/onesignal.service';
+import { usePushNotificationStore, bindPushNotificationsToUser, forgetPushNotifications } from './pushNotificationStore';
+import { bindPurposeToUser, clearPurposeValue, forgetPurpose } from './userPurpose';
+import { identifyOneSignalUser, logoutOneSignal } from '../services/onesignal.service';
 import { cancelScheduledDailyPushes } from '../services/dailyPushScheduler.service';
 import { ScreenNames } from '../constants/ScreenNames';
 import { usePendingInviteStore } from './pendingInvite.store';
@@ -18,6 +19,45 @@ import { showSuccessNotification } from '../services/notifications';
 
 function hasPendingInvitationLink(): boolean {
   return Boolean(usePendingInviteStore.getState().incomingToken?.trim());
+}
+
+function hasTypedInvitation(): boolean {
+  return usePendingInviteStore.getState().codeKind === 'invitation';
+}
+
+async function bindLocalDataToUser(userId: string | null): Promise<void> {
+  await bindBookmarksToUser(userId);
+  await bindFortyDayProgressToUser(userId);
+  await bindOnboardingToUser(userId);
+  await bindTrialToUser(userId);
+  await bindPushNotificationsToUser(userId);
+  await bindPurposeToUser(userId);
+}
+
+async function forgetLocalData(userId: string): Promise<void> {
+  await forgetBookmarks(userId);
+  await forgetFortyDayProgress(userId);
+  await forgetOnboarding(userId);
+  await forgetTrial(userId);
+  await forgetPushNotifications(userId);
+  await forgetPurpose(userId);
+}
+
+function linkPushIdentity(userId: string): void {
+  void identifyOneSignalUser(userId);
+}
+
+async function unlinkPushIdentity(): Promise<void> {
+  await logoutOneSignal();
+}
+
+/** Drop the previous account's in-memory grants before the next user is shown. */
+function releasePreviousAccountGrants(nextUserId: string): void {
+  const previousUserId = useAuthStore.getState().user?.$id ?? null;
+  if (previousUserId === nextUserId) return;
+  useSubscriptionStore.getState().resetSubscriptionState();
+  useSharedAccessStore.getState().clearSharedAccess();
+  useAdminAccessStore.getState().clearAdminAccess();
 }
 
 // Redeems a code the user typed into RedeemInviteCode before they had an
@@ -80,28 +120,35 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const user = await authService.signUp({ email, password, name, nickname, type });
       const invitationLinkPending = hasPendingInvitationLink();
+      const typedInvitationPending = hasTypedInvitation();
       void import('../services/reportRegistration').then(({ reportRegistration }) =>
         reportRegistration({
           kind: 'password_sign_up',
           invitationLinkPending,
+          typedInvitationPending,
           userId: user.$id,
           profileExisted: false,
         })
       );
-      // Set onboarding step immediately when user signs up
-      // This ensures new users start onboarding
+      releasePreviousAccountGrants(user.$id);
+      await bindLocalDataToUser(user.$id);
+      // A new account does not keep a legacy device blob migrated onto this first sign-in.
+      await clearPurposeValue();
+      useTrialStore.getState().resetTrial();
+      usePushNotificationStore.getState().resetPushNotificationState();
+      useOnboardingStore.getState().resetOnboarding();
       useOnboardingStore.getState().setCurrentStep(ScreenNames.PERMISSION);
       await syncTrialFromUserProfile(user.$id);
       await redeemPendingCodeIfAny(user.$id);
       await useSharedAccessStore.getState().refreshSharedAccess();
       await useAdminAccessStore.getState().refreshAdminAccess();
-      await bindBookmarksToUser(user.$id);
-      await bindFortyDayProgressToUser(user.$id);
       await useBookmarkStore.getState().hydrateFromBackend();
       await useFortyDayStore.getState().hydrateProgressFromBackend();
       await useSubscriptionStore.getState().checkSubscription();
+      linkPushIdentity(user.$id);
       set({ user, isAuthenticated: true, isLoading: false });
     } catch (error: any) {
+      await bindLocalDataToUser(null).catch(() => {});
       set({
         error: error.message || 'Failed to sign up',
         isLoading: false,
@@ -119,19 +166,21 @@ export const useAuthStore = create<AuthState>((set) => ({
       if (!user) {
         throw new Error('No authenticated user after sign in');
       }
+      releasePreviousAccountGrants(user.$id);
+      await bindLocalDataToUser(user.$id);
       await syncTrialFromUserProfile(user.$id);
       await redeemPendingCodeIfAny(user.$id);
       await useSharedAccessStore.getState().refreshSharedAccess();
       await useAdminAccessStore.getState().refreshAdminAccess();
-      await bindBookmarksToUser(user.$id);
-      await bindFortyDayProgressToUser(user.$id);
       await useBookmarkStore.getState().hydrateFromBackend();
       await useFortyDayStore.getState().hydrateProgressFromBackend();
       await useSubscriptionStore.getState().checkSubscription();
-      // Mark onboarding as complete for existing users who sign in
+      // Existing users who sign in do not repeat onboarding.
       useOnboardingStore.getState().completeOnboarding();
+      linkPushIdentity(user.$id);
       set({ user, isAuthenticated: true, isLoading: false });
     } catch (error: any) {
+      await bindLocalDataToUser(null).catch(() => {});
       set({
         error: error.message || 'Failed to sign in',
         isLoading: false,
@@ -142,37 +191,35 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   signOut: async () => {
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, error: null, user: null, isAuthenticated: false });
     try {
       await import('../contexts/AudioPlayerProvider').then(({ stopAllAudioPlayback }) => stopAllAudioPlayback());
       await authService.signOut();
       await import('../services/iap.service').then(({ iapService }) => iapService.logOut());
       await cancelScheduledDailyPushes();
-      await logoutOneSignal();
+      await unlinkPushIdentity();
 
-      // Clear onboarding state on sign out
+      // Unbind before resetting so the reset cannot overwrite that user's saved blob.
+      await bindLocalDataToUser(null);
       useOnboardingStore.getState().resetOnboarding();
       useTrialStore.getState().resetTrial();
       useSharedAccessStore.getState().clearSharedAccess();
       useAdminAccessStore.getState().clearAdminAccess();
       useSubscriptionStore.getState().resetSubscriptionState();
       usePushNotificationStore.getState().resetPushNotificationState();
-      await bindBookmarksToUser(null);
-      await bindFortyDayProgressToUser(null);
 
       set({ user: null, isAuthenticated: false, isLoading: false });
     } catch (error: any) {
       await import('../contexts/AudioPlayerProvider').then(({ stopAllAudioPlayback }) => stopAllAudioPlayback());
       await cancelScheduledDailyPushes().catch(() => {});
-      await logoutOneSignal().catch(() => {});
+      await unlinkPushIdentity().catch(() => {});
+      await bindLocalDataToUser(null).catch(() => {});
       useOnboardingStore.getState().resetOnboarding();
       useTrialStore.getState().resetTrial();
       useSharedAccessStore.getState().clearSharedAccess();
       useAdminAccessStore.getState().clearAdminAccess();
       useSubscriptionStore.getState().resetSubscriptionState();
       usePushNotificationStore.getState().resetPushNotificationState();
-      await bindBookmarksToUser(null).catch(() => {});
-      await bindFortyDayProgressToUser(null).catch(() => {});
       set({
         error: error.message || 'Failed to sign out',
         isLoading: false
@@ -190,13 +237,11 @@ export const useAuthStore = create<AuthState>((set) => ({
       // The account is already gone. A store-logout failure must not skip cancellation.
       await import('../services/iap.service').then(({ iapService }) => iapService.logOut()).catch(() => {});
       await cancelScheduledDailyPushes().catch(() => {});
-      await logoutOneSignal().catch(() => {});
+      await unlinkPushIdentity().catch(() => {});
 
-      await bindBookmarksToUser(null).catch(() => {});
-      await bindFortyDayProgressToUser(null).catch(() => {});
+      await bindLocalDataToUser(null).catch(() => {});
       if (userId) {
-        await forgetBookmarks(userId).catch(() => {});
-        await forgetFortyDayProgress(userId).catch(() => {});
+        await forgetLocalData(userId).catch(() => {});
       }
       useBookmarkStore.getState().clearBookmarks();
       useFortyDayStore.getState().clearProgress();
@@ -222,29 +267,34 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const user = await authService.getCurrentUser();
       if (user) {
+        releasePreviousAccountGrants(user.$id);
+        await bindLocalDataToUser(user.$id);
         await syncTrialFromUserProfile(user.$id);
         await useSharedAccessStore.getState().refreshSharedAccess();
         await useAdminAccessStore.getState().refreshAdminAccess();
-        await bindBookmarksToUser(user.$id);
-        await bindFortyDayProgressToUser(user.$id);
         await useBookmarkStore.getState().hydrateFromBackend();
         await useFortyDayStore.getState().hydrateProgressFromBackend();
         await useSubscriptionStore.getState().checkSubscription();
+        linkPushIdentity(user.$id);
         set({ user, isAuthenticated: true, isLoading: false });
       } else {
+        set({ user: null, isAuthenticated: false });
         await import('../contexts/AudioPlayerProvider').then(({ stopAllAudioPlayback }) => stopAllAudioPlayback());
+        await import('../services/iap.service').then(({ iapService }) => iapService.logOut()).catch(() => {});
+        await unlinkPushIdentity().catch(() => {});
+        await bindLocalDataToUser(null);
         useSharedAccessStore.getState().clearSharedAccess();
         useAdminAccessStore.getState().clearAdminAccess();
         useSubscriptionStore.getState().resetSubscriptionState();
-        await bindBookmarksToUser(null);
-        await bindFortyDayProgressToUser(null);
         set({ user: null, isAuthenticated: false, isLoading: false });
       }
     } catch (error) {
+      set({ user: null, isAuthenticated: false });
       await import('../contexts/AudioPlayerProvider').then(({ stopAllAudioPlayback }) => stopAllAudioPlayback());
+      await import('../services/iap.service').then(({ iapService }) => iapService.logOut()).catch(() => {});
+      await unlinkPushIdentity().catch(() => {});
+      await bindLocalDataToUser(null).catch(() => {});
       useSubscriptionStore.getState().resetSubscriptionState();
-      await bindBookmarksToUser(null).catch(() => {});
-      await bindFortyDayProgressToUser(null).catch(() => {});
       set({ user: null, isAuthenticated: false, isLoading: false });
     }
   },
@@ -290,27 +340,31 @@ export const useAuthStore = create<AuthState>((set) => ({
         throw new Error('No authenticated user after magic URL session');
       }
       const invitationLinkPending = hasPendingInvitationLink();
+      const typedInvitationPending = hasTypedInvitation();
       void import('../services/reportRegistration').then(({ reportRegistration }) =>
         reportRegistration({
           kind: 'magic_session',
           invitationLinkPending,
+          typedInvitationPending,
           userId: user.$id,
           profileExisted,
         })
       );
+      releasePreviousAccountGrants(user.$id);
+      await bindLocalDataToUser(user.$id);
       await syncTrialFromUserProfile(user.$id);
       await redeemPendingCodeIfAny(user.$id);
       await useSharedAccessStore.getState().refreshSharedAccess();
       await useAdminAccessStore.getState().refreshAdminAccess();
-      await bindBookmarksToUser(user.$id);
-      await bindFortyDayProgressToUser(user.$id);
       await useBookmarkStore.getState().hydrateFromBackend();
       await useFortyDayStore.getState().hydrateProgressFromBackend();
       await useSubscriptionStore.getState().checkSubscription();
-      // Mark onboarding as complete for magic URL login (existing users)
+      // Existing users who arrive by magic link do not repeat onboarding.
       useOnboardingStore.getState().completeOnboarding();
+      linkPushIdentity(user.$id);
       set({ user, isAuthenticated: true, isLoading: false });
     } catch (error: any) {
+      await bindLocalDataToUser(null).catch(() => {});
       set({
         error: error.message || 'Failed to create session',
         isLoading: false,

@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { RestorePurchaseStatus, SubscriptionPlan, SubscriptionProducts } from '../services/iap.service';
 import { getIAPProductIds } from '../services/iap.service';
 import {
+  entitlementProbeForIdentifiedUser,
   subscriptionStatusToPersist,
   type AccessCodeGrantLookup,
   type EntitlementProbe,
@@ -147,9 +148,9 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           }
 
           const identified = await iapService.identifyUser(user.$id, user.email, user.name);
-          const probe = identified
-            ? iapService.confirmedEntitlementProbe(identified)
-            : await iapService.probeCurrentEntitlement();
+          const probe = entitlementProbeForIdentifiedUser(
+            identified ? iapService.confirmedEntitlementProbe(identified) : null,
+          );
           const status = await persistConfirmedEntitlement(probe);
           if (probe.kind !== 'confirmed' || status === null) {
             // Unreachable RevenueCat must not be written as inactive.

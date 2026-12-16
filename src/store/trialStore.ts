@@ -2,6 +2,18 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { userProfileService } from '../services/userProfile.service';
+import { createUserScopedPersist } from './userScopedPersist';
+
+export const TRIAL_STORAGE_KEY = 'trial-storage';
+
+const trialPersist = createUserScopedPersist({
+  legacyKey: TRIAL_STORAGE_KEY,
+  storage: {
+    getItem: (key) => AsyncStorage.getItem(key),
+    setItem: (key, value) => AsyncStorage.setItem(key, value),
+    removeItem: (key) => AsyncStorage.removeItem(key),
+  },
+});
 
 /**
  * Records when a store trial was started. This timestamp does not grant access.
@@ -69,9 +81,23 @@ export const useTrialStore = create<TrialState>()(
       },
     }),
     {
-      name: 'trial-storage',
-      storage: createJSONStorage(() => AsyncStorage),
+      name: TRIAL_STORAGE_KEY,
+      storage: createJSONStorage(() => trialPersist.storage),
+      skipHydration: true,
       partialize: (state) => ({ trialStartDate: state.trialStartDate }),
     }
   )
 );
+
+export async function bindTrialToUser(userId: string | null): Promise<void> {
+  await trialPersist.bind(userId, {
+    resetLocal: () => {
+      useTrialStore.setState({ trialStartDate: null });
+    },
+    rehydrate: () => useTrialStore.persist.rehydrate(),
+  });
+}
+
+export async function forgetTrial(userId: string): Promise<void> {
+  await trialPersist.forget(userId);
+}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   View,
   Text,
@@ -27,8 +27,7 @@ type PurposeType = 'seek-help' | 'help-someone';
 
 export function Purpose() {
   const navigation = useNavigation();
-  const [selectedPurpose, setSelectedPurpose] = useState<PurposeType | null>(null);
-  const { savePurpose } = usePurpose();
+  const { savePurpose, selectedPurpose, setSelectedPurpose } = usePurpose();
   const { setCurrentStep } = useOnboardingStore();
   
   const width = Dimensions.get('window').width;

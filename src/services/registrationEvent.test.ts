@@ -163,6 +163,49 @@ describe('new-account registration decision', () => {
     );
   });
 
+  it('logs a typed invitation code as invitation exactly once', () => {
+    const method = registrationMethodFor({
+      kind: 'password_sign_up',
+      invitationLinkPending: false,
+      typedInvitationPending: true,
+    });
+    assert.equal(method, REGISTRATION_METHODS.invitation);
+    const first = decideRegistrationEvent(method, {
+      userId,
+      profileExisted: false,
+      alreadyLogged: false,
+    });
+    assert.deepEqual(first, { log: true, method: 'invitation' });
+    const second = decideRegistrationEvent(method, {
+      userId,
+      profileExisted: false,
+      alreadyLogged: true,
+    });
+    assert.deepEqual(second, { log: false });
+  });
+
+  it('keeps a typed access code on email, and does not emit a second event when a link is also pending', () => {
+    assert.equal(
+      registrationMethodFor({
+        kind: 'password_sign_up',
+        invitationLinkPending: false,
+        typedInvitationPending: false,
+      }),
+      REGISTRATION_METHODS.email
+    );
+    assert.deepEqual(
+      decideRegistrationEvent(
+        registrationMethodFor({
+          kind: 'password_sign_up',
+          invitationLinkPending: true,
+          typedInvitationPending: true,
+        }),
+        { userId, profileExisted: false, alreadyLogged: false }
+      ),
+      { log: true, method: 'invitation' }
+    );
+  });
+
   it('does not log without a user id', () => {
     assert.deepEqual(
       decideRegistrationEvent(REGISTRATION_METHODS.magicLink, {

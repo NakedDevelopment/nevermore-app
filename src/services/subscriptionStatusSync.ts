@@ -62,6 +62,16 @@ export type EntitlementProbeDeps = {
   timeoutMs?: number;
 };
 
+/**
+ * A failed RevenueCat logIn must not read the customer still cached on the
+ * device. That cache can belong to the previous account.
+ */
+export function entitlementProbeForIdentifiedUser(
+  identified: EntitlementProbe | null,
+): EntitlementProbe {
+  return identified ?? { kind: 'failed' };
+}
+
 export function subscriptionStatusToPersist(
   probe: EntitlementProbe,
   grant: AccessCodeGrantLookup = 'none'

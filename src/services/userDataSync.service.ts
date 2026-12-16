@@ -1,55 +1,12 @@
+import type { Models } from 'react-native-appwrite';
 import { account } from './appwrite.config';
+import { createUserDataSync } from './userDataSync.logic';
 
-export type SyncedBookmark = {
-  id: string;
-  title: string;
-  timestamp: number;
-  role: string;
-};
+export type { SyncedBookmark, SyncedUserData } from './userDataSync.logic';
 
-export type SyncedUserData = {
-  bookmarks?: SyncedBookmark[];
-  bookmarkActiveTab?: 'Recovery' | 'Support';
-  fortyDayCompletedTasks?: Record<string, boolean>;
-  fortyDayCurrentDay?: number;
-  updatedAt?: string;
-};
-
-const PREF_KEY = 'nevermoreUserData';
-
-const parseSyncedData = (value: unknown): SyncedUserData => {
-  if (!value) {
-    return {};
-  }
-
-  if (typeof value === 'string') {
-    try {
-      const parsed = JSON.parse(value);
-      return typeof parsed === 'object' && parsed !== null ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-
-  return typeof value === 'object' && value !== null ? (value as SyncedUserData) : {};
-};
-
-export const userDataSyncService = {
-  async getSyncedUserData(): Promise<SyncedUserData> {
-    const prefs = await account.getPrefs();
-    return parseSyncedData((prefs as Record<string, unknown>)[PREF_KEY]);
+export const userDataSyncService = createUserDataSync({
+  getPrefs: () => account.getPrefs() as Promise<Record<string, unknown>>,
+  updatePrefs: async (prefs) => {
+    await account.updatePrefs(prefs as Models.Preferences);
   },
-
-  async updateSyncedUserData(patch: Partial<SyncedUserData>): Promise<void> {
-    const prefs = await account.getPrefs();
-    const current = parseSyncedData((prefs as Record<string, unknown>)[PREF_KEY]);
-    await account.updatePrefs({
-      ...prefs,
-      [PREF_KEY]: {
-        ...current,
-        ...patch,
-        updatedAt: new Date().toISOString(),
-      },
-    });
-  },
-};
+});

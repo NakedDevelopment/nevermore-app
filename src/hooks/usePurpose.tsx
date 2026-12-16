@@ -1,9 +1,13 @@
-import { useState, useCallback } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useState, useCallback, useEffect } from 'react';
+import { useAuthStore } from '../store/authStore';
+import {
+  clearPurposeValue,
+  readPurpose,
+  savePurposeValue,
+  type StoredPurpose,
+} from '../store/userPurpose';
 
-const PURPOSE_STORAGE_KEY = '@nevermore:user_purpose';
-
-type PurposeType = 'seek-help' | 'help-someone';
+type PurposeType = StoredPurpose;
 type UserType = 'patient' | 'coach';
 
 interface UsePurposeReturn {
@@ -15,11 +19,26 @@ interface UsePurposeReturn {
 }
 
 export function usePurpose(): UsePurposeReturn {
+  const userId = useAuthStore((state) => state.user?.$id);
   const [selectedPurpose, setSelectedPurpose] = useState<PurposeType | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    readPurpose()
+      .then((purpose) => {
+        if (!cancelled) setSelectedPurpose(purpose);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedPurpose(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   const savePurpose = useCallback(async (purpose: PurposeType) => {
     try {
-      await AsyncStorage.setItem(PURPOSE_STORAGE_KEY, purpose);
+      await savePurposeValue(purpose);
       setSelectedPurpose(purpose);
     } catch (error) {
       console.error('Error saving purpose:', error);
@@ -29,13 +48,12 @@ export function usePurpose(): UsePurposeReturn {
 
   const getUserType = useCallback(async (): Promise<UserType> => {
     try {
-      const purpose = await AsyncStorage.getItem(PURPOSE_STORAGE_KEY);
+      const purpose = await readPurpose();
       if (purpose === 'seek-help') {
         return 'patient';
       } else if (purpose === 'help-someone') {
         return 'coach';
       }
-      // Default to patient if no purpose is set
       return 'patient';
     } catch (error) {
       console.error('Error getting user type:', error);
@@ -45,7 +63,7 @@ export function usePurpose(): UsePurposeReturn {
 
   const clearPurpose = useCallback(async () => {
     try {
-      await AsyncStorage.removeItem(PURPOSE_STORAGE_KEY);
+      await clearPurposeValue();
       setSelectedPurpose(null);
     } catch (error) {
       console.error('Error clearing purpose:', error);
@@ -60,4 +78,3 @@ export function usePurpose(): UsePurposeReturn {
     clearPurpose,
   };
 }
-
