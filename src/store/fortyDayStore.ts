@@ -4,6 +4,20 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { contentService, Content } from '../services/content.service';
 import { getFirstFileUrl, getFileUrl } from '../utils/storageUtils';
 import { userDataSyncService } from '../services/userDataSync.service';
+import { createUserScopedPersist, resolveFortyDayProgress } from './userScopedPersist';
+
+const FORTY_DAY_STORAGE_KEY = 'forty-day-storage';
+
+const fortyDayPersist = createUserScopedPersist({
+  legacyKey: FORTY_DAY_STORAGE_KEY,
+  storage: {
+    getItem: (key) => AsyncStorage.getItem(key),
+    setItem: (key, value) => AsyncStorage.setItem(key, value),
+    removeItem: (key) => AsyncStorage.removeItem(key),
+  },
+});
+
+let keepMigratedFortyDayProgress = false;
 
 export interface Task {
   id: string;
@@ -214,20 +228,42 @@ export const useFortyDayStore = create<FortyDayState>()(
 
       hydrateProgressFromBackend: async () => {
         try {
-          const syncedData = await userDataSyncService.getSyncedUserData();
-          const syncedCompletedTasks = syncedData.fortyDayCompletedTasks;
-          const syncedCurrentDay = syncedData.fortyDayCurrentDay;
+          const local = get();
+          if (keepMigratedFortyDayProgress) {
+            const hasLocal =
+              local.currentDay > 1 ||
+              Object.keys(local.completedTasks || {}).length > 0;
+            if (hasLocal) {
+              try {
+                await userDataSyncService.updateSyncedUserData({
+                  fortyDayCurrentDay: local.currentDay,
+                  fortyDayCompletedTasks: local.completedTasks || {},
+                });
+                keepMigratedFortyDayProgress = false;
+              } catch (error) {
+                console.warn('Failed to keep migrated 40-day progress:', error);
+              }
+              return;
+            }
+            keepMigratedFortyDayProgress = false;
+          }
 
-          set((state) => ({
-            completedTasks:
-              syncedCompletedTasks && typeof syncedCompletedTasks === 'object'
-                ? syncedCompletedTasks
-                : state.completedTasks,
-            currentDay:
-              isValidChallengeDay(syncedCurrentDay)
-                ? syncedCurrentDay
-                : state.currentDay,
-          }));
+          const syncedData = await userDataSyncService.getSyncedUserData();
+          const resolved = resolveFortyDayProgress(
+            {
+              currentDay: local.currentDay,
+              completedTasks: local.completedTasks || {},
+            },
+            {
+              currentDay: syncedData.fortyDayCurrentDay,
+              completedTasks: syncedData.fortyDayCompletedTasks,
+            },
+          );
+
+          set({
+            completedTasks: resolved.completedTasks,
+            currentDay: resolved.currentDay,
+          });
         } catch (error) {
           console.warn('Failed to hydrate 40-day progress:', error);
         }
@@ -318,8 +354,9 @@ export const useFortyDayStore = create<FortyDayState>()(
       },
     }),
     {
-      name: 'forty-day-storage',
-      storage: createJSONStorage(() => AsyncStorage),
+      name: FORTY_DAY_STORAGE_KEY,
+      storage: createJSONStorage(() => fortyDayPersist.storage),
+      skipHydration: true,
       partialize: (state) => ({
         currentDay: state.currentDay,
         completedTasks: state.completedTasks,
@@ -327,3 +364,27 @@ export const useFortyDayStore = create<FortyDayState>()(
     }
   )
 );
+
+export async function bindFortyDayProgressToUser(userId: string | null): Promise<void> {
+  const migratedLegacy = await fortyDayPersist.bind(userId, {
+    resetLocal: () => {
+      useFortyDayStore.setState({
+        currentDay: 1,
+        days: [],
+        completedTasks: {},
+        loading: false,
+        error: null,
+      });
+    },
+    rehydrate: () => useFortyDayStore.persist.rehydrate(),
+  });
+  if (userId && migratedLegacy) {
+    keepMigratedFortyDayProgress = true;
+  } else if (!userId) {
+    keepMigratedFortyDayProgress = false;
+  }
+}
+
+export async function forgetFortyDayProgress(userId: string): Promise<void> {
+  await fortyDayPersist.forget(userId);
+}
