@@ -6,6 +6,19 @@
 const MESSAGE_MAX_CHARACTERS = 2000;
 const MAX_EMAILS_PER_HOUR = 5;
 const HOUR_MS = 60 * 60 * 1000;
+const REASON_LABEL_MAX_CHARACTERS = 40;
+
+const SKIP_EXPLANATIONS = {
+  hourly_cap: 'same account already sent 5+ in the last hour',
+  missing_user_profile: 'support row has no user profile',
+  missing_user_email: 'signed-in account has no email address',
+  not_signed_in: 'no signed-in account for this event',
+  user_mismatch: 'event user does not match the profile account',
+  empty_message: 'support message is empty',
+  rate_limit_unavailable: 'hourly send cap could not be checked',
+  not_configured: 'Appwrite endpoint, project, or key is missing',
+  email_not_configured: 'email provider key is not set',
+};
 
 /** Same fallback invitation-access uses when APPWRITE_DATABASE_ID is unset. */
 const DEFAULT_DATABASE_ID = '6912007500389741ee0f';
@@ -235,6 +248,32 @@ function escapeHtml(text) {
     .replace(/>/g, '&gt;');
 }
 
+/**
+ * One subject-safe reason: control characters (including CR/LF) become
+ * spaces so they cannot inject another header, then the text is trimmed
+ * and capped. Empty reasons use the old subject label.
+ */
+function subjectReason(reason) {
+  const cleaned = visibleReason(reason);
+  if (!cleaned) return 'Help and Support';
+  return cleaned.slice(0, REASON_LABEL_MAX_CHARACTERS);
+}
+
+function visibleReason(reason) {
+  if (typeof reason !== 'string') return '';
+  return reason.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function logReasonLabel(reason) {
+  const cleaned = visibleReason(reason)
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, ' ')
+    .replace(/@/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'none';
+  return cleaned.slice(0, REASON_LABEL_MAX_CHARACTERS);
+}
+
 function buildSupportEmail(fields) {
   const reason = typeof fields.reason === 'string' && fields.reason.trim()
     ? fields.reason.trim().slice(0, 80)
@@ -256,7 +295,7 @@ function buildSupportEmail(fields) {
     sender: { email: DEFAULT_SENDER_EMAIL, name: DEFAULT_SENDER_NAME },
     to: fields.to,
     replyTo: fields.replyTo,
-    subject: `Help and Support (${fields.ticketId})`,
+    subject: `Nevermore support: ${subjectReason(fields.reason)} (${fields.ticketId})`,
     text,
     html: `<p>${escapeHtml(text).replace(/\n/g, '<br>\n')}</p>`,
   };
@@ -279,9 +318,10 @@ function safeTicketId(ticketId) {
   return id;
 }
 
-function skipLog({ ticketId, reason }) {
+function skipLog({ ticketId, reason, label }) {
   const why = String(reason || 'skipped').replace(/[^a-z0-9_]/gi, '').slice(0, 40) || 'skipped';
-  return `support email skipped ticket=${safeTicketId(ticketId)} reason=${why}`;
+  const plain = SKIP_EXPLANATIONS[why] || 'email was not sent';
+  return `support email skipped ticket=${safeTicketId(ticketId)} reason=${why} (${plain}) label=${logReasonLabel(label)}`;
 }
 
 function failureLog({ ticketId, statusCode }) {
@@ -304,7 +344,9 @@ function afterSendFailure() {
 function planSupportEmail(input) {
   const row = isRecord(input.row) ? input.row : null;
   const ticketId = row ? cleanId(row.$id) : '';
+  const label = row && typeof row.reason === 'string' ? row.reason : '';
   const base = { deleteRow: false, blockRow: false, status: 200, emailed: false, ticketId };
+  const skip = (reason) => ({ ...base, action: 'skip', log: skipLog({ ticketId, reason, label }) });
 
   if (!isSupportCreate(input.parsedEvent, row, input.configuredTableId)) {
     return { ...base, action: 'ignore' };
@@ -316,32 +358,32 @@ function planSupportEmail(input) {
     realUserIds: input.realUserIds,
   });
   if (!signedIn.ok) {
-    return { ...base, action: 'skip', log: skipLog({ ticketId, reason: signedIn.reason }) };
+    return skip(signedIn.reason);
   }
 
   const profileId = profileIdFromRow(row);
   if (!profileId) {
-    return { ...base, action: 'skip', log: skipLog({ ticketId, reason: 'missing_user_profile' }) };
+    return skip('missing_user_profile');
   }
 
   const capped = capMessage(row.message);
   if (!capped.text.trim()) {
-    return { ...base, action: 'skip', log: skipLog({ ticketId, reason: 'empty_message' }) };
+    return skip('empty_message');
   }
 
   if (input.rateLimitAvailable === false) {
-    return { ...base, action: 'skip', log: skipLog({ ticketId, reason: 'rate_limit_unavailable' }) };
+    return skip('rate_limit_unavailable');
   }
 
   const recent = countRecentTickets(input.recentRows, input.nowMs, ticketId);
   if (!withinHourlyCap(recent)) {
-    return { ...base, action: 'skip', log: skipLog({ ticketId, reason: 'hourly_cap' }) };
+    return skip('hourly_cap');
   }
 
   const user = isRecord(input.user) ? input.user : {};
   const replyTo = replyToAddress(user.email);
   if (!replyTo) {
-    return { ...base, action: 'skip', log: skipLog({ ticketId, reason: 'missing_user_email' }) };
+    return skip('missing_user_email');
   }
 
   const profile = isRecord(input.profile) ? input.profile : null;
