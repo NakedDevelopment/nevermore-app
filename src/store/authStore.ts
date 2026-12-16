@@ -16,6 +16,10 @@ import { usePendingInviteStore } from './pendingInvite.store';
 import { codeRedemptionService } from '../services/codeRedemption.service';
 import { showSuccessNotification } from '../services/notifications';
 
+function hasPendingInvitationLink(): boolean {
+  return Boolean(usePendingInviteStore.getState().incomingToken?.trim());
+}
+
 // Redeems a code the user typed into RedeemInviteCode before they had an
 // account — either a subscriber's shared-access invitation or an
 // administrator-issued access code; codeRedemptionService figures out which.
@@ -75,7 +79,15 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ isLoading: true, error: null });
     try {
       const user = await authService.signUp({ email, password, name, nickname, type });
-      void import('../services/meta.service').then(({ logCompleteRegistration }) => logCompleteRegistration());
+      const invitationLinkPending = hasPendingInvitationLink();
+      void import('../services/reportRegistration').then(({ reportRegistration }) =>
+        reportRegistration({
+          kind: 'password_sign_up',
+          invitationLinkPending,
+          userId: user.$id,
+          profileExisted: false,
+        })
+      );
       // Set onboarding step immediately when user signs up
       // This ensures new users start onboarding
       useOnboardingStore.getState().setCurrentStep(ScreenNames.PERMISSION);
@@ -251,11 +263,20 @@ export const useAuthStore = create<AuthState>((set) => ({
   createMagicURLSession: async (userId: string, secret: string) => {
     set({ isLoading: true, error: null });
     try {
-      await authService.createMagicURLSession(userId, secret);
+      const { profileExisted } = await authService.createMagicURLSession(userId, secret);
       const user = await authService.getCurrentUser();
       if (!user) {
         throw new Error('No authenticated user after magic URL session');
       }
+      const invitationLinkPending = hasPendingInvitationLink();
+      void import('../services/reportRegistration').then(({ reportRegistration }) =>
+        reportRegistration({
+          kind: 'magic_session',
+          invitationLinkPending,
+          userId: user.$id,
+          profileExisted,
+        })
+      );
       await syncTrialFromUserProfile(user.$id);
       await redeemPendingCodeIfAny(user.$id);
       await useSharedAccessStore.getState().refreshSharedAccess();

@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import { EXPO_PUBLIC_META_APP_ID, EXPO_PUBLIC_META_CLIENT_TOKEN } from '@env';
 import { isMetaConfigured, metaPurchaseEventName, META_STANDARD_EVENTS } from './metaEvents';
+import { REGISTRATION_METHODS, type RegistrationMethod } from './registrationEvent';
 
 type FacebookSdk = typeof import('react-native-fbsdk-next');
 type TrackingTransparency = typeof import('expo-tracking-transparency');
@@ -108,10 +109,10 @@ export async function requestMetaAdvertiserTracking(): Promise<void> {
   }
 }
 
-export function logCompleteRegistration(): void {
+export function logCompleteRegistration(method: RegistrationMethod = REGISTRATION_METHODS.email): void {
   withSdk((sdk) => {
     sdk.AppEventsLogger.logEvent(eventName(sdk, 'CompletedRegistration', META_STANDARD_EVENTS.completedRegistration), {
-      [paramName(sdk, 'RegistrationMethod', 'fb_registration_method')]: 'email',
+      [paramName(sdk, 'RegistrationMethod', 'fb_registration_method')]: method,
     });
   });
 }
