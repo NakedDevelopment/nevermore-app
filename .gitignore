@@ -58,3 +58,6 @@ admin/.env.local
 play-service-account.json
 .vercel
 .env*
+
+# Local Appwrite exports from scripts/backup-appwrite.mjs. Never commit backup data.
+/backups/
