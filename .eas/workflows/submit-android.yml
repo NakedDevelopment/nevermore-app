@@ -1,0 +1,23 @@
+name: Submit Android internal draft
+
+# Hand run only. Each run spends an EAS build credit.
+#   eas workflow:run .eas/workflows/submit-android.yml
+# Do not add a git push event, a pull request event, or a schedule.
+# Submit uses profile "production": track internal, releaseStatus draft.
+on:
+  workflow_dispatch:
+
+jobs:
+  build_android:
+    name: Build Android production
+    type: build
+    params:
+      platform: android
+      profile: production
+  submit_android_internal:
+    name: Submit to Play internal draft
+    needs: [build_android]
+    type: submit
+    params:
+      build_id: ${{ needs.build_android.outputs.build_id }}
+      profile: production
