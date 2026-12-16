@@ -2,6 +2,20 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { userDataSyncService } from '../services/userDataSync.service';
+import { createUserScopedPersist, resolveBookmarks } from './userScopedPersist';
+
+const BOOKMARK_STORAGE_KEY = 'bookmark-storage';
+
+let keepMigratedBookmarks = false;
+
+const bookmarkPersist = createUserScopedPersist({
+  legacyKey: BOOKMARK_STORAGE_KEY,
+  storage: {
+    getItem: (key) => AsyncStorage.getItem(key),
+    setItem: (key, value) => AsyncStorage.setItem(key, value),
+    removeItem: (key) => AsyncStorage.removeItem(key),
+  },
+});
 
 export interface Bookmark {
   id: string;
@@ -94,21 +108,55 @@ export const useBookmarkStore = create<BookmarkState>()(
 
       hydrateFromBackend: async () => {
         try {
+          const state = get();
+          if (keepMigratedBookmarks) {
+            if (state.bookmarks.length > 0) {
+              try {
+                await userDataSyncService.updateSyncedUserData({
+                  bookmarks: state.bookmarks,
+                  bookmarkActiveTab: state.activeTab,
+                });
+                keepMigratedBookmarks = false;
+              } catch (error) {
+                console.warn('Failed to keep migrated bookmarks:', error);
+              }
+              return;
+            }
+            keepMigratedBookmarks = false;
+          }
+
           const syncedData = await userDataSyncService.getSyncedUserData();
-          set((state) => ({
-            bookmarks: Array.isArray(syncedData.bookmarks)
-              ? syncedData.bookmarks
-              : state.bookmarks,
+          set({
+            bookmarks: resolveBookmarks(state.bookmarks, syncedData.bookmarks),
             activeTab: syncedData.bookmarkActiveTab || state.activeTab,
-          }));
+          });
         } catch (error) {
           console.warn('Failed to hydrate bookmarks:', error);
         }
       },
     }),
     {
-      name: 'bookmark-storage',
-      storage: createJSONStorage(() => AsyncStorage),
+      name: BOOKMARK_STORAGE_KEY,
+      storage: createJSONStorage(() => bookmarkPersist.storage),
+      skipHydration: true,
     }
   )
 );
+
+export async function bindBookmarksToUser(userId: string | null): Promise<void> {
+  const migratedLegacy = await bookmarkPersist.bind(userId, {
+    resetLocal: () => {
+      useBookmarkStore.setState({ bookmarks: [], activeTab: 'Recovery' });
+    },
+    rehydrate: () => useBookmarkStore.persist.rehydrate(),
+  });
+  if (userId && migratedLegacy) {
+    keepMigratedBookmarks = true;
+  } else if (!userId) {
+    keepMigratedBookmarks = false;
+  }
+}
+
+export async function forgetBookmarks(userId: string): Promise<void> {
+  await bookmarkPersist.forget(userId);
+}

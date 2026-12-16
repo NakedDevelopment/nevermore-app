@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { Models } from 'react-native-appwrite';
 import * as authService from '../services/auth.service';
-import { useBookmarkStore } from './bookmarkStore';
-import { useFortyDayStore } from './fortyDayStore';
+import { useBookmarkStore, bindBookmarksToUser, forgetBookmarks } from './bookmarkStore';
+import { useFortyDayStore, bindFortyDayProgressToUser, forgetFortyDayProgress } from './fortyDayStore';
 import { useOnboardingStore } from './onboardingStore';
 import { useTrialStore, syncTrialFromUserProfile } from './trialStore';
 import { useSharedAccessStore } from './sharedAccessStore';
@@ -95,6 +95,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       await redeemPendingCodeIfAny(user.$id);
       await useSharedAccessStore.getState().refreshSharedAccess();
       await useAdminAccessStore.getState().refreshAdminAccess();
+      await bindBookmarksToUser(user.$id);
+      await bindFortyDayProgressToUser(user.$id);
       await useBookmarkStore.getState().hydrateFromBackend();
       await useFortyDayStore.getState().hydrateProgressFromBackend();
       await useSubscriptionStore.getState().checkSubscription();
@@ -121,6 +123,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       await redeemPendingCodeIfAny(user.$id);
       await useSharedAccessStore.getState().refreshSharedAccess();
       await useAdminAccessStore.getState().refreshAdminAccess();
+      await bindBookmarksToUser(user.$id);
+      await bindFortyDayProgressToUser(user.$id);
       await useBookmarkStore.getState().hydrateFromBackend();
       await useFortyDayStore.getState().hydrateProgressFromBackend();
       await useSubscriptionStore.getState().checkSubscription();
@@ -153,6 +157,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       useAdminAccessStore.getState().clearAdminAccess();
       useSubscriptionStore.getState().resetSubscriptionState();
       usePushNotificationStore.getState().resetPushNotificationState();
+      await bindBookmarksToUser(null);
+      await bindFortyDayProgressToUser(null);
 
       set({ user: null, isAuthenticated: false, isLoading: false });
     } catch (error: any) {
@@ -165,6 +171,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       useAdminAccessStore.getState().clearAdminAccess();
       useSubscriptionStore.getState().resetSubscriptionState();
       usePushNotificationStore.getState().resetPushNotificationState();
+      await bindBookmarksToUser(null).catch(() => {});
+      await bindFortyDayProgressToUser(null).catch(() => {});
       set({
         error: error.message || 'Failed to sign out',
         isLoading: false
@@ -174,6 +182,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   deleteAccount: async () => {
+    const userId = useAuthStore.getState().user?.$id;
     set({ isLoading: true, error: null });
     try {
       await import('../contexts/AudioPlayerProvider').then(({ stopAllAudioPlayback }) => stopAllAudioPlayback());
@@ -183,6 +192,12 @@ export const useAuthStore = create<AuthState>((set) => ({
       await cancelScheduledDailyPushes().catch(() => {});
       await logoutOneSignal().catch(() => {});
 
+      await bindBookmarksToUser(null).catch(() => {});
+      await bindFortyDayProgressToUser(null).catch(() => {});
+      if (userId) {
+        await forgetBookmarks(userId).catch(() => {});
+        await forgetFortyDayProgress(userId).catch(() => {});
+      }
       useBookmarkStore.getState().clearBookmarks();
       useFortyDayStore.getState().clearProgress();
       useOnboardingStore.getState().resetOnboarding();
@@ -210,6 +225,8 @@ export const useAuthStore = create<AuthState>((set) => ({
         await syncTrialFromUserProfile(user.$id);
         await useSharedAccessStore.getState().refreshSharedAccess();
         await useAdminAccessStore.getState().refreshAdminAccess();
+        await bindBookmarksToUser(user.$id);
+        await bindFortyDayProgressToUser(user.$id);
         await useBookmarkStore.getState().hydrateFromBackend();
         await useFortyDayStore.getState().hydrateProgressFromBackend();
         await useSubscriptionStore.getState().checkSubscription();
@@ -219,11 +236,15 @@ export const useAuthStore = create<AuthState>((set) => ({
         useSharedAccessStore.getState().clearSharedAccess();
         useAdminAccessStore.getState().clearAdminAccess();
         useSubscriptionStore.getState().resetSubscriptionState();
+        await bindBookmarksToUser(null);
+        await bindFortyDayProgressToUser(null);
         set({ user: null, isAuthenticated: false, isLoading: false });
       }
     } catch (error) {
       await import('../contexts/AudioPlayerProvider').then(({ stopAllAudioPlayback }) => stopAllAudioPlayback());
       useSubscriptionStore.getState().resetSubscriptionState();
+      await bindBookmarksToUser(null).catch(() => {});
+      await bindFortyDayProgressToUser(null).catch(() => {});
       set({ user: null, isAuthenticated: false, isLoading: false });
     }
   },
@@ -281,6 +302,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       await redeemPendingCodeIfAny(user.$id);
       await useSharedAccessStore.getState().refreshSharedAccess();
       await useAdminAccessStore.getState().refreshAdminAccess();
+      await bindBookmarksToUser(user.$id);
+      await bindFortyDayProgressToUser(user.$id);
       await useBookmarkStore.getState().hydrateFromBackend();
       await useFortyDayStore.getState().hydrateProgressFromBackend();
       await useSubscriptionStore.getState().checkSubscription();
