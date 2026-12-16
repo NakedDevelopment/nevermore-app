@@ -10,6 +10,7 @@ import {
   resolveFortyDayProgress,
   scopedPersistKey,
 } from './userScopedPersist';
+import { createPurposeBinding } from './userPurposeBinding';
 
 const LEGACY = 'forty-day-storage';
 
@@ -164,6 +165,140 @@ describe('user scoped persist controller', () => {
       mem.map.get(scopedPersistKey(LEGACY, 'user-b')),
       envelope(1, { 'day-1-task-stolen': true }),
     );
+  });
+
+  it('a second bind of the same user does not reset, rehydrate, or drop a write', async () => {
+    const mem = memoryStorage();
+    let hold = false;
+    let release = () => {};
+    let gate = Promise.resolve();
+    const storage = {
+      getItem: async (key: string) => {
+        if (hold) await gate;
+        return mem.storage.getItem(key);
+      },
+      setItem: mem.storage.setItem,
+      removeItem: mem.storage.removeItem,
+    };
+    const persist = createUserScopedPersist({ legacyKey: LEGACY, storage });
+    let memory: string | null = null;
+    let resets = 0;
+    let rehydrates = 0;
+    const bind = (userId: string | null) =>
+      persist.bind(userId, {
+        resetLocal: () => {
+          resets += 1;
+          memory = null;
+        },
+        rehydrate: async () => {
+          rehydrates += 1;
+          memory = await persist.storage.getItem(LEGACY);
+        },
+      });
+
+    await bind('user-a');
+    memory = 'InviteSend';
+    await persist.storage.setItem(LEGACY, 'InviteSend');
+    const resetsAfterBind = resets;
+    const rehydratesAfterBind = rehydrates;
+
+    hold = true;
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const again = bind('user-a');
+    await Promise.resolve();
+    memory = 'TrialWelcome';
+    await persist.storage.setItem(LEGACY, 'TrialWelcome');
+    hold = false;
+    release();
+    await again;
+
+    assert.equal(resets, resetsAfterBind);
+    assert.equal(rehydrates, rehydratesAfterBind);
+    assert.equal(memory, 'TrialWelcome');
+    assert.equal(mem.map.get(scopedPersistKey(LEGACY, 'user-a')), 'TrialWelcome');
+  });
+
+  it('runs overlapping binds one after another and keeps a write made during the bind', async () => {
+    const mem = memoryStorage();
+    let hold = false;
+    let release = () => {};
+    let gate = Promise.resolve();
+    const storage = {
+      getItem: async (key: string) => {
+        if (hold) await gate;
+        return mem.storage.getItem(key);
+      },
+      setItem: mem.storage.setItem,
+      removeItem: mem.storage.removeItem,
+    };
+    const persist = createUserScopedPersist({ legacyKey: LEGACY, storage });
+    let loaded: string | null = null;
+    const resets: Array<string | null> = [];
+    const bind = (userId: string | null) =>
+      persist.bind(userId, {
+        resetLocal: () => {
+          resets.push(userId);
+          loaded = null;
+        },
+        rehydrate: async () => {
+          loaded = await persist.storage.getItem(LEGACY);
+        },
+      });
+
+    await bind('user-a');
+    await persist.storage.setItem(LEGACY, 'keep-me');
+    loaded = 'keep-me';
+
+    hold = true;
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const toB = bind('user-b');
+    await Promise.resolve();
+    await Promise.resolve();
+    await persist.storage.setItem(LEGACY, 'during-bind');
+    const backToA = bind('user-a');
+    assert.deepEqual(resets, ['user-a']);
+    hold = false;
+    release();
+    await toB;
+    await backToA;
+
+    assert.deepEqual(resets, ['user-a', 'user-b', 'user-a']);
+    assert.equal(loaded, 'during-bind');
+    assert.equal(mem.map.get(scopedPersistKey(LEGACY, 'user-a')), 'during-bind');
+    assert.equal(mem.map.has(scopedPersistKey(LEGACY, 'user-b')), false);
+  });
+
+  it('does not clear purpose when the same user binds again', async () => {
+    const mem = memoryStorage();
+    let hold = false;
+    let release = () => {};
+    let gate = Promise.resolve();
+    const purpose = createPurposeBinding({
+      getItem: async (key) => {
+        if (hold) await gate;
+        return mem.storage.getItem(key);
+      },
+      setItem: mem.storage.setItem,
+      removeItem: mem.storage.removeItem,
+    });
+
+    await purpose.bind('user-a');
+    await purpose.save('seek-help');
+    hold = true;
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const again = purpose.bind('user-a');
+    await Promise.resolve();
+    await purpose.save('help-someone');
+    hold = false;
+    release();
+    await again;
+    assert.equal(await purpose.read(), 'help-someone');
   });
 
   it('drops a deleted account blob without touching the other account', async () => {

@@ -3,6 +3,7 @@ import { useAuthStore } from '../store/authStore';
 import { userProfileService } from '../services/userProfile.service';
 import { getCurrentUser } from '../services/auth.service';
 import { readPurpose, type StoredPurpose } from '../store/userPurpose';
+import { changedProfilePatch } from '../services/profileWrite';
 
 type InputState = 'default' | 'error' | 'success' | 'checking';
 type PurposeType = StoredPurpose;
@@ -103,11 +104,13 @@ export function useNickname(): UseNicknameReturn {
 
       const purpose = await readPurpose();
       const userType = purpose === 'seek-help' ? 'patient' : 'coach';
-
-      await userProfileService.updateUserProfile(userProfile.$id, {
+      const patch = changedProfilePatch(userProfile, {
         nickname: nickname.trim(),
         type: userType,
       });
+      if (patch) {
+        await userProfileService.updateUserProfile(userProfile.$id, patch);
+      }
 
       setIsLoading(false);
     } catch (error: any) {
@@ -131,10 +134,10 @@ export function useNickname(): UseNicknameReturn {
       if (userProfile && userProfile.$id) {
         const purpose = await readPurpose();
         const userType = purpose === 'seek-help' ? 'patient' : 'coach';
-
-        await userProfileService.updateUserProfile(userProfile.$id, {
-          type: userType,
-        });
+        const patch = changedProfilePatch(userProfile, { type: userType });
+        if (patch) {
+          await userProfileService.updateUserProfile(userProfile.$id, patch);
+        }
       }
     } catch (error) {
       console.error('Error updating user type on skip:', error);

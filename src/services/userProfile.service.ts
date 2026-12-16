@@ -1,6 +1,14 @@
 import { ID, Models, Permission, Query, Role } from 'react-native-appwrite';
 import { tablesDB } from './appwrite.config';
 import { APPWRITE_DATABASE_ID, APPWRITE_USER_PROFILES_COLLECTION_ID } from '@env';
+import {
+  commitChangedProfileWrite,
+  createProfileWriteGate,
+  ProfileWriteHeld,
+  subscriptionStatusPatch,
+} from './profileWrite';
+
+const profileWriteGate = createProfileWriteGate();
 
 export interface UserProfile {
   $id?: string;
@@ -130,21 +138,22 @@ class UserProfileService {
     profileId: string,
     data: Partial<UserProfile>
   ): Promise<Models.Document> {
-    try {
-      this.validateConfig();
+    this.validateConfig();
 
-      const profile = await tablesDB.updateRow({
-        databaseId: APPWRITE_DATABASE_ID,
-        tableId: APPWRITE_USER_PROFILES_COLLECTION_ID,
-        rowId: profileId,
-        data,
-      });
-
-      return profile as unknown as Models.Document;
-    } catch (error: any) {
-      console.error('Update user profile error:', error);
-      throw new Error(error.message || 'Failed to update user profile');
-    }
+    return commitChangedProfileWrite(profileWriteGate, profileId, data, async () => {
+      try {
+        const profile = await tablesDB.updateRow({
+          databaseId: APPWRITE_DATABASE_ID,
+          tableId: APPWRITE_USER_PROFILES_COLLECTION_ID,
+          rowId: profileId,
+          data,
+        });
+        return profile as unknown as Models.Document;
+      } catch (error: any) {
+        console.error('Update user profile error:', error);
+        throw new Error(error.message || 'Failed to update user profile');
+      }
+    });
   }
 
   /**
@@ -163,11 +172,18 @@ class UserProfileService {
         return;
       }
 
+      const updatedAt = new Date().toISOString();
+      const patch = subscriptionStatusPatch(profile.subscription_status, status, updatedAt);
+      if (!patch) {
+        return;
+      }
+
       await this.updateUserProfile(profile.$id, {
         subscription_status: status,
-        subscription_updated_at: new Date().toISOString(),
+        subscription_updated_at: patch.subscription_updated_at,
       });
     } catch (error) {
+      if (error instanceof ProfileWriteHeld) return;
       console.warn('syncSubscriptionStatus error:', error);
     }
   }
