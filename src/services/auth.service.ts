@@ -251,10 +251,16 @@ export const createMagicURLToken = async (
   }
 };
 
+export type MagicURLSessionResult = {
+  session: Models.Session;
+  /** False only when this session observed that no user profile existed yet. */
+  profileExisted: boolean;
+};
+
 export const createMagicURLSession = async (
   userId: string,
   secret: string
-): Promise<Models.Session> => {
+): Promise<MagicURLSessionResult> => {
   try {
     const existingSession = await getCurrentSession();
     if (existingSession) {
@@ -273,12 +279,15 @@ export const createMagicURLSession = async (
     // Get user after session creation
     const user = await getCurrentUser();
     
+    // Unknown or failed profile reads stay "existed" so a later retry cannot
+    // count an account we could not prove was new. A missing row is the
+    // first-session marker for server-created invitation and magic-link users.
+    let profileExisted = true;
     if (user) {
-      // Check if user profile exists, if not create one
       try {
         const existingProfile = await userProfileService.getUserProfileByAuthId(user.$id);
+        profileExisted = Boolean(existingProfile);
         if (!existingProfile) {
-          // Create user profile with default values
           await userProfileService.createUserProfile({
             auth_id: user.$id,
             full_name: user.name || user.email?.split('@')[0] || '',
@@ -296,7 +305,7 @@ export const createMagicURLSession = async (
       // and broke the code-based redemption path. Removed for the same reason.
     }
 
-    return session;
+    return { session, profileExisted };
   } catch (error: unknown) {
     const isInvalidCredentials = isUnauthorizedError(error);
     if (!isInvalidCredentials) {
