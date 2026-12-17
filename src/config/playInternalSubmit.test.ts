@@ -7,7 +7,11 @@ const root = path.resolve(import.meta.dirname, '../..');
 
 type EasJson = {
   cli?: { appVersionSource?: string };
-  build?: Record<string, { autoIncrement?: boolean; android?: { buildType?: string } }>;
+  build?: Record<string, {
+    extends?: string;
+    autoIncrement?: boolean;
+    android?: { buildType?: string };
+  }>;
   submit?: Record<string, { android?: Record<string, unknown>; ios?: Record<string, unknown> }>;
 };
 
@@ -37,11 +41,20 @@ describe('Play internal submit config', () => {
     }
   });
 
-  it('keeps the Play production profile in eas.json and does not add production-apk', () => {
+  it('keeps the Play production profile in eas.json', () => {
     const eas = loadEas();
     assert.equal(eas.build?.production?.autoIncrement, true);
     assert.equal(eas.build?.production?.android?.buildType, 'app-bundle');
-    assert.equal(eas.build?.['production-apk'], undefined);
+  });
+
+  it('adds production-apk for QA builds without a submit entry', () => {
+    const eas = loadEas();
+    const profile = eas.build?.['production-apk'];
+    assert.equal(profile?.extends, 'production');
+    assert.equal(profile?.android?.buildType, 'apk');
+    assert.equal(profile?.autoIncrement, undefined);
+    assert.equal(eas.cli?.appVersionSource, 'remote');
+    assert.equal(eas.submit?.['production-apk'], undefined);
   });
 
   it('keeps the marketing version in app.json and omits remote build numbers', () => {

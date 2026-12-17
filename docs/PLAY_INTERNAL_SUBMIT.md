@@ -2,7 +2,7 @@
 
 This is the runbook for sending an Android production build to Google Play's **internal** testing track as a **draft**. Production, closed, and open tracks stay manual. Nothing in `eas.json` sets `track` to `production`. Promoting a draft to production needs a store-submit word from Jason, John, Nat, or Mia.
 
-Facts below were read on **16 December 2026** from Expo's submit, app-version, and workflow docs, and from `eas.json` / `app.json` on master `ee7914e`. Do not run these commands from a bot. A person runs them after the service-account steps below.
+Facts below were read on **16 December 2026** from Expo's submit, app-version, and workflow docs, and from `eas.json` / `app.json` on master `ee7914e`. After a person has finished the service account, the key in EAS, and the version seeds, the Deploy bot may run the internal-track draft upload. A production-track release stays a person's call.
 
 ## What the repo does
 
@@ -10,7 +10,7 @@ Facts below were read on **16 December 2026** from Expo's submit, app-version, a
 
 - `cli.appVersionSource` is `remote`. EAS stores `android.versionCode` and `ios.buildNumber` and ignores the copies in `app.json` on a build.
 - `build.production.autoIncrement` is `true`. The next production build uses the remote number plus one.
-- `build.production.android.buildType` is `app-bundle`. That is the Play profile. There is no `production-apk` profile in this repo. Play uploads use `production`.
+- `build.production.android.buildType` is `app-bundle`. That is the Play profile. `production-apk` extends `production` and sets `android.buildType` to `apk` for QA and BrowserStack test builds only. It does not override `autoIncrement` or the remote version source, and it has no submit profile. Play uploads use `production`.
 - `submit.production.android` is `{ "track": "internal", "releaseStatus": "draft" }`. It does not set `serviceAccountKeyPath`. Expo uses the Google service account key assigned to `com.nevermoreapp` in EAS credentials. A path in the profile would override that key and fail when the file is missing.
 - `play-service-account.json` stays in `.gitignore`. Do not commit the JSON key, and do not paste it into chat, email, docs, or a pull request.
 
