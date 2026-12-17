@@ -7,7 +7,7 @@
     "web": "expo start --web",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "test": "node --import tsx --test src/**/*.test.ts functions/send-password-reset-email/src/logic.test.js functions/send-support-email/src/logic.test.js scripts/backfill-invitation-invitee-read.test.mjs scripts/backup-appwrite.test.mjs functions/weekly-offsite-backup/src/run.test.mjs",
+    "test": "node --import tsx --test src/**/*.test.ts functions/send-password-reset-email/src/logic.test.js functions/send-support-email/src/logic.test.js scripts/backfill-invitation-invitee-read.test.mjs scripts/backup-appwrite.test.mjs scripts/easArchiveIgnore.test.mjs functions/weekly-offsite-backup/src/run.test.mjs",
     "backup:appwrite": "node scripts/backup-appwrite.mjs",
     "backup:stage-function": "node functions/weekly-offsite-backup/stage.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
