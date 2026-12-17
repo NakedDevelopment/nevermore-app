@@ -43,8 +43,8 @@ async function forgetLocalData(userId: string): Promise<void> {
   await forgetPurpose(userId);
 }
 
-function linkPushIdentity(userId: string): void {
-  void identifyOneSignalUser(userId);
+function linkPushIdentity(userId: string, email?: string | null): void {
+  void identifyOneSignalUser(userId, email);
 }
 
 async function unlinkPushIdentity(): Promise<void> {
@@ -145,7 +145,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       await useBookmarkStore.getState().hydrateFromBackend();
       await useFortyDayStore.getState().hydrateProgressFromBackend();
       await useSubscriptionStore.getState().checkSubscription();
-      linkPushIdentity(user.$id);
+      linkPushIdentity(user.$id, user.email);
       set({ user, isAuthenticated: true, isLoading: false });
     } catch (error: any) {
       await bindLocalDataToUser(null).catch(() => {});
@@ -177,7 +177,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       await useSubscriptionStore.getState().checkSubscription();
       // Existing users who sign in do not repeat onboarding.
       useOnboardingStore.getState().completeOnboarding();
-      linkPushIdentity(user.$id);
+      linkPushIdentity(user.$id, user.email);
       set({ user, isAuthenticated: true, isLoading: false });
     } catch (error: any) {
       await bindLocalDataToUser(null).catch(() => {});
@@ -275,7 +275,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         await useBookmarkStore.getState().hydrateFromBackend();
         await useFortyDayStore.getState().hydrateProgressFromBackend();
         await useSubscriptionStore.getState().checkSubscription();
-        linkPushIdentity(user.$id);
+        linkPushIdentity(user.$id, user.email);
         set({ user, isAuthenticated: true, isLoading: false });
       } else {
         set({ user: null, isAuthenticated: false });
@@ -361,7 +361,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       await useSubscriptionStore.getState().checkSubscription();
       // Existing users who arrive by magic link do not repeat onboarding.
       useOnboardingStore.getState().completeOnboarding();
-      linkPushIdentity(user.$id);
+      linkPushIdentity(user.$id, user.email);
       set({ user, isAuthenticated: true, isLoading: false });
     } catch (error: any) {
       await bindLocalDataToUser(null).catch(() => {});

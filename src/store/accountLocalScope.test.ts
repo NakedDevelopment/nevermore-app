@@ -222,17 +222,17 @@ describe('acceptance wiring', () => {
     assert.match(signOut, /unlinkPushIdentity\(\)/);
     assert.match(signOut, /iapService\.logOut\(\)/);
     assert.doesNotMatch(signOut, /requestPermission|requestPermissionsAsync/);
-    assert.match(auth, /identifyOneSignalUser\(userId\)/);
+    assert.match(auth, /identifyOneSignalUser\(userId, email\)/);
     for (const method of ['signUp: async', 'signIn: async', 'createMagicURLSession: async']) {
       const start = auth.indexOf(method);
-      const bind = auth.indexOf('linkPushIdentity(user.$id)', start);
+      const bind = auth.indexOf('linkPushIdentity(user.$id, user.email)', start);
       assert.ok(bind > start, method);
     }
     const check = auth.slice(
       auth.indexOf('checkAuth: async'),
       auth.indexOf('sendPasswordRecovery: async'),
     );
-    assert.match(check, /linkPushIdentity\(user\.\$id\)/);
+    assert.match(check, /linkPushIdentity\(user\.\$id, user\.email\)/);
     assert.match(check, /unlinkPushIdentity\(\)/);
     assert.match(check, /iapService\.logOut\(\)/);
     const updater = app.slice(app.indexOf('setSubscriptionUpdater'), app.indexOf('iapService.init'));

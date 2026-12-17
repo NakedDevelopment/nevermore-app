@@ -1,0 +1,7 @@
+{
+  "name": "firebase-test-lab",
+  "version": "1.0.0",
+  "description": "Reads the Android firebase.test.lab system setting. No credentials.",
+  "main": "index.js",
+  "private": true
+}

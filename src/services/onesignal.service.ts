@@ -10,8 +10,29 @@ import {
   syncLocalPermissionAfterRemote,
   type RegistrationPhase,
 } from './onesignal.registration';
+import { readFirebaseTestLab } from './firebaseTestLabReader';
+import { shouldSkipOneSignalForTestLab, type TestLabRead } from './firebaseTestLab';
+import { internalTesterTag } from './onesignal.audience';
 
 let initialized = false;
+let testLabRead: TestLabRead | null = null;
+
+const TEST_LAB_SKIP_MESSAGE =
+  '[OneSignal] registration skipped: firebase test lab device. Local daily notifications still run.';
+
+function skipOneSignalOnThisDevice(): boolean {
+  if (Platform.OS !== 'android') return false;
+  if (!testLabRead?.ready) {
+    const next = readFirebaseTestLab();
+    if (next.ready) testLabRead = next;
+    if (shouldSkipOneSignalForTestLab(next)) {
+      console.log(TEST_LAB_SKIP_MESSAGE);
+      return true;
+    }
+    return false;
+  }
+  return shouldSkipOneSignalForTestLab(testLabRead);
+}
 
 const MISSING_ONESIGNAL_APP_ID_MESSAGE =
   '[OneSignal] ONESIGNAL_APP_ID is not set. OneSignal will not initialize; local daily notifications still work via expo-notifications.';
@@ -106,6 +127,7 @@ async function logLiveRegistration(phase: RegistrationPhase, remoteFailed: boole
  */
 export async function initOneSignal(): Promise<void> {
   if (Platform.OS === 'web') return;
+  if (skipOneSignalOnThisDevice()) return;
   const appId = getOneSignalAppId();
   if (!appId) {
     console.warn(MISSING_ONESIGNAL_APP_ID_MESSAGE);
@@ -130,12 +152,20 @@ export async function initOneSignal(): Promise<void> {
   await logLiveRegistration('launch', false);
 }
 
-export async function identifyOneSignalUser(appUserId: string): Promise<void> {
+export async function identifyOneSignalUser(
+  appUserId: string,
+  email?: string | null
+): Promise<void> {
+  if (skipOneSignalOnThisDevice()) return;
   if (!isOneSignalConfigured()) return;
   try {
     await initOneSignal();
     if (!initialized) return;
     OneSignal.login(appUserId);
+    const tag = internalTesterTag(email);
+    if (tag) {
+      OneSignal.User.addTags(tag);
+    }
   } catch {
     console.warn(REMOTE_PUSH_DEFERRED_MESSAGE);
   }

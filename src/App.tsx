@@ -98,7 +98,7 @@ function AppContent() {
 
   React.useEffect(() => {
     if (!isAuthenticated || !user?.$id) return;
-    identifyOneSignalUser(user.$id).catch(() => {});
+    identifyOneSignalUser(user.$id, user.email).catch(() => {});
     syncDailyPushScheduleFromState().catch(() => {});
   }, [isAuthenticated, user?.$id]);
 
