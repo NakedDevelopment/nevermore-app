@@ -48,6 +48,9 @@ app-example
 ./ios/*
 android/
 ios/
+# modules/*/android is the Expo module source, not a generated native project.
+!modules/**/android/
+!modules/**/android/**
 
 .env
 # Admin app

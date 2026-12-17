@@ -69,12 +69,12 @@ Each build takes ~15-25 min in Expo's cloud. You'll get a download link:
 4. JS reloads live on save. Rebuild the client only when you add/remove native modules.
 
 ### Production builds for the stores
-1. Bump `expo.version`, `expo.ios.buildNumber`, `expo.android.versionCode` in `app.json`
-2. `eas build --profile production --platform ios`
-3. `eas build --profile production --platform android`
-4. `eas submit --profile production --platform ios --latest`
-5. `eas submit --profile production --platform android --latest` (requires `play-service-account.json` from Google Play Console, gitignored)
-6. Finish review submission in App Store Connect / Play Console
+
+Android `versionCode` and iOS `buildNumber` come from the EAS remote version source. `eas.json` sets `cli.appVersionSource` to `remote`. Nobody bumps those fields in `app.json` anymore. Production builds auto-increment them.
+
+Play submits use the service-account key stored in EAS credentials for `com.nevermoreapp`.
+
+Full steps: `docs/PLAY_INTERNAL_SUBMIT.md`.
 
 ### `eas.json` placeholders to fill in before first `eas submit`
 - `submit.production.ios.appleId` — your Apple ID email
