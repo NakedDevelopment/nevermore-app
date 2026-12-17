@@ -1,5 +1,8 @@
-IMG_3289.jpeg
-Video (1).mov
-.claude/
-android/
-ios/
+# Anchor every pattern to the repo root. eas-cli filters the upload with the
+# `ignore` package and, when this file exists, does not read .gitignore.
+# An unanchored `android/` or `ios/` also matches modules/*/android and modules/*/ios.
+/IMG_3289.jpeg
+/Video (1).mov
+/.claude/
+/android/
+/ios/
