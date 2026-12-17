@@ -7,7 +7,11 @@ const root = path.resolve(import.meta.dirname, '../..');
 
 type EasJson = {
   cli?: { appVersionSource?: string };
-  build?: Record<string, { autoIncrement?: boolean; android?: { buildType?: string } }>;
+  build?: Record<string, {
+    extends?: string;
+    autoIncrement?: boolean;
+    android?: { buildType?: string };
+  }>;
   submit?: Record<string, { android?: Record<string, unknown>; ios?: Record<string, unknown> }>;
 };
 
@@ -37,20 +41,29 @@ describe('Play internal submit config', () => {
     }
   });
 
-  it('keeps the Play production profile in eas.json and does not add production-apk', () => {
+  it('keeps the Play production profile in eas.json', () => {
     const eas = loadEas();
     assert.equal(eas.build?.production?.autoIncrement, true);
     assert.equal(eas.build?.production?.android?.buildType, 'app-bundle');
-    assert.equal(eas.build?.['production-apk'], undefined);
   });
 
-  it('leaves app.json version fields as local hints', () => {
+  it('adds production-apk for QA builds without a submit entry', () => {
+    const eas = loadEas();
+    const profile = eas.build?.['production-apk'];
+    assert.equal(profile?.extends, 'production');
+    assert.equal(profile?.android?.buildType, 'apk');
+    assert.equal(profile?.autoIncrement, undefined);
+    assert.equal(eas.cli?.appVersionSource, 'remote');
+    assert.equal(eas.submit?.['production-apk'], undefined);
+  });
+
+  it('keeps the marketing version in app.json and omits remote build numbers', () => {
     const app = JSON.parse(read('app.json')) as {
-      expo: { version: string; ios: { buildNumber: string }; android: { versionCode: number } };
+      expo: { version: string; ios: Record<string, unknown>; android: Record<string, unknown> };
     };
     assert.equal(app.expo.version, '1.0.4');
-    assert.equal(app.expo.android.versionCode, 25);
-    assert.equal(app.expo.ios.buildNumber, '127');
+    assert.equal(Object.hasOwn(app.expo.ios, 'buildNumber'), false);
+    assert.equal(Object.hasOwn(app.expo.android, 'versionCode'), false);
   });
 
   it('documents the version seed and both upload commands', () => {

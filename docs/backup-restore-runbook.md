@@ -1,212 +1,249 @@
 # Appwrite backup and restore runbook
 
-Facts below were read on **15 December 2026**. This runbook does not confirm what the Appwrite console shows today. Backup policies live in the console, not in Git. A person with console access still has to report the plan name, whether a database backup policy exists, and the date of the last successful backup.
+Facts below were read on **15 December 2026** (Appwrite plan and database backups) and **16 December 2026** (off-site prices recorded for this ticket). This runbook does not confirm what the Appwrite console shows today. Backup policies live in the console, not in Git. A person with console access still has to report the plan name, whether a database backup policy exists, and the date of the last successful backup.
 
-The export script is read-only. It does not create the Appwrite Daily policy, does not take a manual console backup, and does not restore anything. Those are human steps. Paying for a plan change is a purchase for Jason, not something a bot does.
+The export code is read-only against Appwrite. It does not create the Daily policy, does not take a manual console backup, and does not restore anything. Those are human steps. Paying for a plan or for off-site storage is a purchase for Jason, not something a bot does.
 
-## What is backed up
+## The three copies
 
-Two copies, kept separately:
+1. **Appwrite built-in Daily backup** of the Nevermore database (`APPWRITE_DATABASE_ID`). A person turns this on in the console after the organization is on Pro. Appwrite's backup docs say Cloud backups are encrypted, stored remotely, and hot (no downtime). A restore creates a **new** database. It does not overwrite the old one. On Pro, the included policy is Daily and kept 7 days. The pricing page (read 15 December 2026) also lists Daily backups with 7 days retention on Start. The database backups doc says backups are for Pro and Enterprise. Those two pages disagree. Louis is choosing Pro, so this runbook follows Pro. Who can read it: someone who can open the Nevermore project in the Appwrite console.
+2. **Manual Appwrite backup** immediately before any schema or data change. Same console, same database, Backups → Manual Backup. Who can read it: the same console access. Record the backup id on the ticket that changes the database.
+3. **Weekly off-site copy.** The Appwrite Function `weekly-offsite-backup` runs on schedule `0 2 * * 0` (Sunday 02:00 UTC) with nobody at the keyboard. It exports every table (every row, paginated), Auth users, and every storage file, writes one manifest, and uploads one folder `backup-YYYYMMDDTHHMMSSZ` to an S3-compatible bucket the team pays for (Cloudflare R2 or Backblaze B2). This is the copy that lives outside Appwrite. Who can read it: the person who holds the off-site bucket key. Until Jason names someone else, that person is Jason.
 
-1. **Appwrite built-in database backup**, if the plan includes it. Appwrite's backup docs say Cloud backups are encrypted, stored remotely, and hot (no downtime). A restore creates a **new** database. It does not overwrite the old one. On Pro, the included policy is Daily and kept 7 days. The pricing page (read 15 December 2026) also lists Daily backups with 7 days retention on Start. The database backups doc says backups are for Pro and Enterprise. Those two pages disagree. See Costs. Nobody can settle that from this repo.
-2. **This export** (`scripts/backup-appwrite.mjs`). A weekly JSON copy of every table in `APPWRITE_DATABASE_ID` (every row, paginated), plus the Auth user list. Storage files are included only when the run passes `--with-files`. The copy sits on the local disk of the machine that runs the script.
+Function source under `functions/` is already in Git. The weekly copy does not try to copy it.
 
-Function source under `functions/` is already in Git. This export does not try to copy it.
+The shell command `scripts/backup-appwrite.mjs` is still the read-only export the function calls. A person can run it to `verify-manifest` or `compare` row counts. That shell run is not copy 3 and it is not the weekly schedule. Its output folder is whatever path is passed with `--out` (default `./backups/`, gitignored). Do not commit that folder.
 
-## What is not backed up
+## What is NOT covered
 
-- **Auth passwords and hashes.** The user file stores `id`, `email`, `name`, and `createdAt` only.
-- **Storage bucket files**, including the 40-day audio, unless the run passes `--with-files`. Appwrite's database-backup docs describe databases. They do not say bucket files are inside a database backup. Treat bucket files as not covered.
-- **Function variables and API keys.** Names are already in `appwrite.config.json` under each function's `variables`. Values exist only in the Appwrite console. This script never reads or writes them.
-- **Appwrite's own platform disaster-recovery copies.** Appwrite's security docs describe those as Appwrite's copies for platform failure (some databases point-in-time for 7 days, others every 4 hours kept 7 days). They are not a control the customer uses to undo a bad change.
+- **Function variable values and API keys.** Names are in `appwrite.config.json` under `weekly-offsite-backup`. Values exist only in the Appwrite console. They are not in Git, logs, or this runbook.
+- **Auth password hashes.** The user file stores `id`, `email`, `name`, `createdAt`, `labels`, and `status` only. Users must reset their password after an Auth restore. That is the accepted trade-off.
+- **OneSignal, RevenueCat, and Meta data.** Those live with those vendors. This copy does not include them.
+- **Appwrite's own platform disaster-recovery copies.** Appwrite's security docs describe those as Appwrite's copies for platform failure. They are not a control the customer uses to undo a bad change.
+- **A same-size replacement of a storage file.** The weekly run downloads a file again when the file id is new or `sizeOriginal` changed. An unchanged id and size is copied inside the off-site bucket so the dated folder is still complete. Set `BACKUP_FULL_FILE_DOWNLOAD` to `1` when a person needs every byte downloaded again.
+- **Loading the JSON back into Appwrite.** The importer is a later ticket. This repo does not POST the export back.
 
-Keep the original 40-day audio files with Louis or in Drive as well. A lost bucket file is recoverable only from a copy we hold. `--with-files` is that copy when someone runs it. The Drive or Louis copy is a separate human choice. No price for Drive is stated here.
+Appwrite's database-backup docs describe databases. They do not say bucket files are inside a Daily backup. Copy 3 is the copy that includes storage files. The original audio should still be kept with Louis as well.
 
 ## Where each copy lives
 
 | Copy | Where | Who can read it |
 | --- | --- | --- |
-| Appwrite Daily / manual database backup | Inside the Appwrite Cloud project. The 15 October 2024 backups post (updated 22 May 2026) says backups are stored in a separate region from the primary database and names Frankfurt. The app endpoint host in the team's notes is `nyc.cloud.appwrite.io` (New York). | Someone who can open the Nevermore project in the Appwrite console. |
-| Weekly JSON export | Local folder on the machine that runs the script. Default `./backups/` from the repo root. Override with `--out` or `APPWRITE_BACKUP_DIR`. The folder is gitignored. Do not commit it. | Whoever can log in to that machine. The backup API key cannot restore; it can only list and download. |
+| Appwrite Daily database backup | Inside the Appwrite Cloud project. The 15 October 2024 backups post (updated 22 May 2026) says backups are stored in a separate region from the primary database and names Frankfurt. The app endpoint host in the team's notes is `nyc.cloud.appwrite.io` (New York). | Someone who can open the Nevermore project in the Appwrite console. |
+| Manual database backup | Same console, taken the day of a schema or data change. | Same console access. |
+| Weekly off-site copy | One folder `backup-YYYYMMDDTHHMMSSZ` in the S3-compatible bucket from the function variables. Optional `BACKUP_TARGET_PREFIX` sits in front of that folder. | The person with the off-site key (Jason, until he names someone else). The Appwrite backup key cannot write there. |
 | Function code | This Git repo. | People with repo access. |
 | Function variable values | Appwrite console only. | Console access. Not in Git. |
 
-Do not put the JSON export in an Appwrite bucket. That would bill Appwrite storage and would not be "a place we control" outside Appwrite.
+Do not put the weekly copy in an Appwrite bucket. That would bill Appwrite storage and would not be outside Appwrite.
 
 ## How long copies are kept
 
-- **Appwrite built-in, Pro (and Start, if the pricing page is the one that applies):** Daily, **7 days**. The price page lists no extra fee for those backups. Enterprise is custom (more policies, longer retention).
-- **This export, after `--prune`:** keep the newest copy in each of the **4** newest ISO weeks present in the folder, and the newest copy in each of the **6** newest calendar months present. A copy that is the newest in its week or the newest in its month stays. Extra copies in the same week, and weeks or months beyond those slots, are deleted. With a steady weekly run that is about four recent weeklies plus the older monthly keepers (a copy can count as both the week and the month).
-- Prune deletes only direct child folders whose names look like `backup-YYYYMMDDTHHMMSSZ` and whose `manifest.json` has `"format": "nevermore-appwrite-backup"`. Other files and folders in the target directory are left alone. It never deletes outside that directory.
-
-Take an extra **manual** Appwrite database backup in the console immediately before any schema or data change. The docs list manual backup as Databases → the database → Backups → Manual Backup. No separate price is listed.
+- **Appwrite built-in, Pro:** Daily, **7 days**. The price page lists no extra fee for those backups. Enterprise is custom.
+- **Manual backups:** kept until a person deletes them in the console. Take one before every schema or data change.
+- **Weekly off-site copy, after each successful run:** the newest copy in each of the **4** newest ISO weeks and the newest copy in each of the **6** newest calendar months. A copy that is the newest in its week or the newest in its month stays. The rules are `selectCopiesToKeep` in `scripts/backup-appwrite.mjs`. With a steady weekly run that is about four recent weeklies plus the older monthly keepers (a copy can count as both).
+- Prune deletes objects only inside folders whose names are `backup-YYYYMMDDTHHMMSSZ` and whose `manifest.json` has `"format": "nevermore-appwrite-backup"`. Other keys in the bucket, including a prefix that is not a `backup-*` folder, are left alone. A folder with a missing or different manifest is left alone. The function never deletes outside that set.
 
 ## Who can restore
 
-- **Built-in database restore:** a person with Appwrite console access on this organization (Jason, or whoever owns the org). Bots do not restore and do not contact Appwrite.
-- **This script:** nobody restores with it. The key it uses is read-only. It has no write path. Importing JSON into a database is a separate human action, into a **new** database, and is not implemented here.
-- **Plan changes and any new paid storage:** Jason decides. Bots do not buy them.
+- **Built-in database restore:** a person with Appwrite console access on this organization. Bots do not restore and do not contact Appwrite.
+- **Off-site files and JSON:** a person with the off-site key. The Appwrite key on the function is read-only, so the function cannot write a restore.
+- **Plan changes and the off-site bill:** Jason decides. Bots do not buy them.
 
-## API key
+## Variable names
 
-Set these in the shell or in a file **outside** the repo. Do not commit them. Do not print the key. The script reads the names below and exits with those names if any value is missing. It does not load the committed `.env`.
+Set the values in the function's variables in the Appwrite console. Do not commit them. Do not print them. Do not put them in the committed `.env`. The function exits with the missing names when a value is empty.
+
+Appwrite, read-only key:
 
 - `APPWRITE_ENDPOINT` — API root including `/v1`, same shape as `env.example` (`https://cloud.appwrite.io/v1`). Use the host the project already uses.
 - `APPWRITE_PROJECT_ID` — project id. The committed value is already in `appwrite.config.json`.
-- `APPWRITE_DATABASE_ID` — database to export. For a drill, point this at the **new** database, not live, only in that shell.
-- `APPWRITE_BACKUP_API_KEY` — dedicated key, not a user password.
+- `APPWRITE_DATABASE_ID` — database to export. For a drill compare, a person points a shell at the **new** database id. Do not change the function variable to the drill database.
+- `APPWRITE_BACKUP_API_KEY` — dedicated key, not a user password, and not the function's dynamic execution key. The code sends this variable only.
+- `APPWRITE_STORAGE_BUCKET_ID` — the audio bucket. The run fails if that bucket is not in the export. The export still lists every bucket.
 
-Read-only scopes to grant that key:
+Read-only scopes for that key, and the same scopes on the function so the dynamic key cannot write either:
 
-- `tables.read` — list tables
-- `rows.read` — list rows
-- `users.read` — list Auth users
-
-Only if the run uses `--with-files`:
-
+- `tables.read`
+- `rows.read`
+- `users.read`
 - `buckets.read`
 - `files.read`
 
-Do not grant `rows.write`, `tables.write`, `users.write`, or `files.write`. The HTTP helper throws if a call is not GET, including when a body is present, and it does that before `fetch`.
+Do not grant `rows.write`, `tables.write`, `users.write`, `files.write`, or any other write scope.
 
-Optional, only for the row-count drill when a table id is not the literal name `user_profiles`, `invitations`, or `support`:
+Off-site target (S3-compatible, R2 or B2):
+
+- `BACKUP_TARGET_ENDPOINT` — `https://<accountid>.r2.cloudflarestorage.com` or `https://s3.<region>.backblazeb2.com`. `https` only. No path, query, or key in the URL.
+- `BACKUP_TARGET_REGION` — `auto` for R2, or the region in the B2 endpoint (the provider shows it).
+- `BACKUP_TARGET_BUCKET` — the one backup bucket.
+- `BACKUP_TARGET_ACCESS_KEY_ID` — key id that can write only to that bucket (and prefix, if set).
+- `BACKUP_TARGET_SECRET_ACCESS_KEY` — the matching secret.
+- `BACKUP_FUNCTION_TIMEOUT_SECONDS` — the same whole number as the function timeout. The config ships `900`. If the console rejects 900, set both to the highest value it allows (at least 120, at most 3600).
+- `BACKUP_TARGET_PREFIX` — folder in front of each copy, such as `nevermore`. The runbook's examples use that prefix.
+- `BACKUP_TARGET_FORCE_PATH_STYLE` — set to `1` for both R2 and B2. `0` uses virtual-hosted URLs.
+- `BACKUP_FULL_FILE_DOWNLOAD` — `0` copies unchanged files inside the bucket. `1` downloads every file from Appwrite again.
+
+Optional only for a shell `compare`, when a table id is not the literal name `user_profiles`, `invitations`, or `support`:
 
 - `APPWRITE_USER_PROFILES_COLLECTION_ID`
 - `APPWRITE_INVITATIONS_COLLECTION_ID`
 - `APPWRITE_SUPPORT_COLLECTION_ID`
 
-Compare matches a manifest table on id or name first, then on those variables if they are set. They are not required for the export.
+They are not function variables. They are not required for the weekly run.
 
-## Run the export
+## What one weekly folder contains
 
-From the repo root, with the four variables exported in the shell:
+`backup-YYYYMMDDTHHMMSSZ/` (under the prefix, when set):
 
-```bash
-node scripts/backup-appwrite.mjs --out ./backups
-```
+- `manifest.json` — per-table row counts, Auth user count, file count, `totalBytes` (table JSON + `auth-users.json` + storage file bytes), host, project id, database id. No API key. `passwordsIncluded` is false.
+- `tables/<tableId>.json` — every row for that table.
+- `auth-users.json` — id, email, name, createdAt, labels, status. No password and no hash.
+- `storage/<bucketId>/<fileId>` — file bytes kept under the file id.
 
-Same command through npm:
+`totalBytes` is the size to multiply for the off-site bill. It does not include `manifest.json` itself.
 
-```bash
-npm run backup:appwrite -- --out ./backups
-```
+## Run the job by hand
 
-Download bucket files as well (larger; local disk only):
+A person with console access opens Functions → `weekly-offsite-backup` → Execute. Leave the body empty. Do not paste keys into the body.
 
-```bash
-node scripts/backup-appwrite.mjs --out ./backups --with-files
-```
+A successful execution log is one line: `copy=backup-... tables=... rows=... authUsers=... storageFiles=... totalBytes=... reusedFiles=... downloadedFiles=... pruned=...`.
 
-Each run creates `backups/backup-YYYYMMDDTHHMMSSZ/` containing:
+A failed execution is a failed run in that function's logs. The log line is the reason, with key values replaced by `[redacted]`. The run also stops itself when it is within 60 seconds of `BACKUP_FUNCTION_TIMEOUT_SECONDS`, and that reason is the failure. Fix the timeout (or set `BACKUP_FULL_FILE_DOWNLOAD` only when a full download is required) before the next Sunday. Do not treat a platform kill with no reason as success.
 
-- `manifest.json` — row count per table, Auth user count, whether storage was included, host, project id, database id. No API key.
-- `tables/<tableId>.json` — every row returned for that table.
-- `auth-users.json` — id, email, name, createdAt.
-- `storage/<bucketId>/<fileId>` — only with `--with-files`.
-
-Check the files against the manifest with no network:
+The shell script remains for an offline check and for the drill compare:
 
 ```bash
-node scripts/backup-appwrite.mjs verify-manifest --manifest ./backups/backup-YYYYMMDDTHHMMSSZ/manifest.json
+node scripts/backup-appwrite.mjs verify-manifest --manifest <manifest.json>
+node scripts/backup-appwrite.mjs compare --manifest <manifest.json>
 ```
 
-Prune that folder in place:
+`compare` GETs each drill table with `limit` 1 and reads Appwrite's `total`. It does not write to Appwrite.
 
-```bash
-node scripts/backup-appwrite.mjs prune --out ./backups
-```
+## Deploy the function (person)
 
-Or prune at the end of an export:
+This change does not deploy. A bot does not create keys, set variable values, or execute the function.
 
-```bash
-node scripts/backup-appwrite.mjs --out ./backups --prune
-```
+1. Use a checkout that contains this function and `appwrite.config.json`.
+2. If `scripts/backup-appwrite.mjs` was edited after the last stage, run `npm run backup:stage-function` and keep the byte copy at `functions/weekly-offsite-backup/src/backup-appwrite.mjs` in Git. Tests fail when the copy differs.
+3. In the Appwrite console, or with `appwrite push functions` for this function only, create `weekly-offsite-backup` from `functions/weekly-offsite-backup`:
+   - Runtime `node-22`
+   - Entrypoint `src/main.js`
+   - Build command `npm install`
+   - Schedule `0 2 * * 0` (Sunday 02:00 UTC)
+   - Timeout `900` seconds, or the highest the console allows if it rejects 900
+   - Logging on
+   - Execute access empty, so the app cannot call it. The schedule still runs. If the console Execute button is denied, add only the person who will run it by hand, not Any and not guests.
+   - Scopes: the five read scopes above. No write scope.
+4. Create the Appwrite key with only those five scopes. Put it in `APPWRITE_BACKUP_API_KEY`.
+5. Jason chooses the provider, creates the bucket, creates a key that can write only there, and pays for it. A person then sets the `BACKUP_TARGET_*` variables and `BACKUP_FUNCTION_TIMEOUT_SECONDS` to match the timeout.
+6. Do not run the function against the live project until those variables are set. The first execution is a person pressing Execute, then checking that the execution succeeded and that the dated folder is in the bucket.
 
-The script talks to Appwrite with GET list calls only. It pages with `limit` and `cursorAfter` (100 rows per page on a normal run) until every row is written.
+## Failure check (person)
 
-## Weekly schedule (human, not CI)
+On the first business day of each month, Jason checks that the newest `backup-*` folder is under 8 days old and writes the date in the log below. He can replace his name here if he hands the check to someone else.
 
-Do not add a GitHub Action for this. The key would have to live in GitHub secrets, and the copy would not land on a disk this team controls unless the workflow uploaded it somewhere new.
-
-On a team machine, a weekly cron is enough. Put the four variables in a file outside the repo, mode `600`, then:
-
-```cron
-0 2 * * 0 . /root/nevermore-backup.env && cd /path/to/nevermore-app && node scripts/backup-appwrite.mjs --prune --out ./backups
-```
-
-`nevermore-backup.env` should export the four names and nothing else. It must not be committed.
-
-On Replit, a person creates a weekly scheduled run of that same command, with the four names set in Replit's environment or secrets, not in Git. That scheduled run is also a human setup. It is not in this repo.
+| Date checked | Newest folder | Under 8 days | Checker |
+| --- | --- | --- | --- |
+| (none yet) | (first successful run has not been recorded) | | |
 
 ## Restore
 
-Restore always goes into a **new** database. Never restore over the live database. Never drop, rename, or retype live tables as part of a restore.
+Restore of a database always goes into a **new** database first. Never drop, rename, retype, or overwrite live tables as part of a restore. Never point this function at a write key.
 
-### A. Restore an Appwrite built-in backup
+### A. Database from an Appwrite backup
 
 1. Sign in to the Appwrite console as someone who can manage this project.
-2. Open the Nevermore database → Backups.
-3. Pick the backup to restore (the Daily copy, or the manual backup taken before the change).
-4. Restore. Enter a **new** database name. You may enter a new database id. Leave the live database id as it is.
-5. Wait until the new database finishes and its tables are listed. Write down the start time and the finish time. That duration is the restore time for the drill.
-6. Do not point the shipped app at the new id yet. Compare first (below).
+2. Take a fresh manual backup of the **live** database the same day. Write down its id. Do this before any copy-back.
+3. Open the Nevermore database → Backups.
+4. Pick the Daily copy, or the manual backup taken before the change.
+5. Restore. Enter a **new** database name. You may enter a new database id. Leave the live database id as it is.
+6. Wait until the new database finishes and its tables are listed. Write down the start time and the finish time.
+7. Compare `user_profiles`, `invitations`, and `support` to the same-day export manifest with `compare`, with `APPWRITE_DATABASE_ID` set in that shell to the **new** id. Do not edit the committed `.env`.
+8. Copy rows back into the **live** database id only after that compare. Installed builds already use the live id, so no new app build is required for this path.
 
-### B. How data gets back to the live app
+Copy-back is a person, table by table, after the manual backup in step 2. Insert ids that exist only in the new database. Leave ids that exist only in the live database. Do not delete live rows.
 
-Installed builds carry `APPWRITE_DATABASE_ID` from the build environment. Two ways to put restored data in front of users:
+When an id exists in both, do not overwrite it until the choice for that table is written down. Rehearse the choice on the new database first.
 
-1. **Copy rows back into the live database (recommended).** The live database id stays the one already in shipped builds, so existing installs keep working and no store release is required. Copy table by table into the live database after a fresh manual backup of whatever is still there. Do this as an additive write a human runs in the console or with a reviewed one-off. Do not drop the live tables. Where a row id already exists, decide per row whether the restored row replaces it; do that on a new database rehearsal first.
-2. **Switch the app to the restored database id.** Set `APPWRITE_DATABASE_ID` to the new id and ship a **new app build**. Installs that have not updated keep using the old database. Use this when the live database is not safe to write to. It is a release, so Jason has to want that release.
+- **user_profiles:** a conflict can be 40-day progress. Default is to keep the live row. Update a live row only after a person writes the id and the choice.
+- **invitations:** insert missing ids only. Do not update a live invitation row.
+- **support:** insert missing ids only. Do not update a live support row.
+- **categories, content, welcome_quotes, settings:** insert missing ids only. A conflict needs Jason's written choice before any update.
+- **Any other table:** insert missing ids only. Record the conflict list under that table's name and get a written choice before any update.
 
-Use option 1 unless the live database itself is unusable. Option 2 needs a new build, so it is the slower way to get users onto restored data.
+### B. Database from the off-site copy
 
-The JSON export is the off-Appwrite copy. This script will not POST it back. A human can use it to see row counts and, if Appwrite's own backup is missing, to recreate rows in a **new** database by hand or with a reviewed importer later. That importer is not part of this ticket.
+Use this when Appwrite's own backup is missing.
 
-## Restore drill (plan only — do not run it from CI or from a bot)
+1. Download the dated folder from the off-site bucket.
+2. Create a **new** database. Do not import into the live database id.
+3. Import the JSON with a reviewed importer. **That importer is a later ticket. It is not in this repo.** Until it exists, a person does not load this JSON with an unreviewed script.
+4. After a reviewed import into the new database, compare counts, then use the same copy-back rules as section A. Take a fresh manual backup of live first.
 
-Do this once before the next schema change, then quarterly. The steps below are the plan. Running them needs console access and a real key, which this change does not have.
+### C. Storage
 
-1. Run the export the same day: `node scripts/backup-appwrite.mjs --out ./backups`.
-2. In the console, restore one Appwrite database backup into a **new** database (section A). Record the wall-clock time from step 5.
-3. In a shell, set `APPWRITE_DATABASE_ID` to that **new** database id. Do not edit the committed `.env`. Keep `APPWRITE_BACKUP_API_KEY` as the read-only key.
-4. Compare `user_profiles`, `invitations`, and `support` to the manifest:
+Re-upload files into the bucket under their **original file ids** (`storage/<bucketId>/<fileId>` in the dated folder). Content rows that store those ids then still resolve. The read-only backup key cannot do this upload. A person does it in the console, or with a later reviewed script, into the real bucket only after a scratch check (see the drill). A drill uses a scratch bucket, not the live audio bucket.
 
-```bash
-node scripts/backup-appwrite.mjs compare --manifest ./backups/backup-YYYYMMDDTHHMMSSZ/manifest.json
-```
+### D. Auth
 
-The command GETs each table with `limit` 1 and reads Appwrite's `total`. It prints `expected`, `actual`, `match`, and `elapsedMs`. Exit code 2 means a count did not match. It does not write to Appwrite.
+Recreate users with the same ids and emails. Hashes are not in the export. Each user must reset their password. Do not invent a password and do not write a hash. Creating the Auth users is a console action or a later reviewed script. This function has no user-write path.
 
-5. Write down the three match lines, `elapsedMs`, and the restore wall-clock time from the console.
-6. Leave the new database in place until a human decides. Do not delete it with this script. This script cannot delete a database.
+### E. Point the app at a restored database id
 
-Before the network compare, the local check is:
+`APPWRITE_DATABASE_ID` is in the build environment. Switching the shipped app to the new database id needs a **new app build**. Installs that have not updated keep using the old database. That is a release decision for Jason. Use section A unless the live database itself is not safe to write to.
 
-```bash
-node scripts/backup-appwrite.mjs verify-manifest --manifest ./backups/backup-YYYYMMDDTHHMMSSZ/manifest.json
-```
+## Restore drill (plan only — a person runs it, a bot does not)
 
-That only counts JSON rows on disk against the manifest. It does not prove the console restore.
+Do this once within 2 weeks of the Daily policy being on, then quarterly. This change has not run the drill. The date and the restore time below stay blank until a person writes them.
+
+1. Restore the latest Daily backup into a **new** database (section A). Record the wall-clock time.
+2. The same day, use the off-site manifest (or a shell export) and `compare` for `user_profiles`, `invitations`, and `support`. All three must match.
+3. From the off-site folder, restore **3** files into a **scratch** bucket and check their sizes against the manifest.
+4. Write the restore time and the date in the log below.
+5. Leave the drill database and the scratch bucket for a person to delete later. The drill deletes nothing.
+
+| Drill date | Restore time | Counts matched | 3 file sizes checked | Notes |
+| --- | --- | --- | --- | --- |
+| (not run) | | | | |
+
+Before the network compare, a person can run `verify-manifest` on a downloaded `manifest.json`. That checks the folder against itself. It does not prove the console restore.
 
 ## Costs
 
-Read **15 December 2026** from Appwrite's pricing page (`https://appwrite.io/pricing`), the database backups docs (`https://appwrite.io/docs/products/databases/backups`), the security backups docs (`https://appwrite.io/docs/advanced/security/backups`), and the 15 October 2024 backups post (updated 22 May 2026). The PostgreSQL backups page is a different product. Nevermore uses TablesDB. Those PostgreSQL numbers are not used here.
+Pro's **$25 per month** is Louis's Appwrite subscription. It is not part of the off-site cost.
+
+The off-site location is **not chosen yet**, and the database and bucket sizes are not in this repo, so this runbook does not state a dollar total. After the first successful manifest, a person fills the blank below:
+
+`monthly = (totalBytes / 1024 / 1024 / 1024) × copies kept × price per GB-month`
+
+Copies kept are the folders prune left (at most 4 weekly + 6 monthly, so at most 10).
+
+Prices recorded **16 December 2026** for Jason to choose from. A person re-checks the price page on the day they buy.
+
+| Provider | Published price | Page |
+| --- | --- | --- |
+| Cloudflare R2 Standard | $0.0185 per GB-month for new subscriptions from 1 January 2027. Existing subscriptions keep $0.015 until 15 March 2027. Infrequent Access $0.01 per GB-month. No egress fee. | https://developers.cloudflare.com/r2/pricing/ |
+| Backblaze B2 | Starts at $6.95 per TB-month. Free egress up to 3× storage. | https://www.backblaze.com/cloud-storage/pricing |
+
+| Item | Number |
+| --- | --- |
+| First manifest `totalBytes` | (not run yet) |
+| Chosen provider | (not chosen) |
+| Monthly off-site cost | (fill in from the formula after the first manifest) |
+
+Appwrite plan figures, read **15 December 2026** from `https://appwrite.io/pricing`, `https://appwrite.io/docs/products/databases/backups`, and `https://appwrite.io/docs/advanced/security/backups`:
 
 | Item | Number |
 | --- | --- |
 | Free | $0. No database backups. |
-| Start | From $10 per month. Pricing page: Daily backups, 7 days. Backups doc: not included (Pro and Enterprise only). Unresolved until someone looks at the console or asks Appwrite. |
-| Pro | From $25 per month. Daily backups, kept 7 days. Included in the plan. No separate backup fee is listed. |
-| Enterprise | Custom price. Custom backup policies (more than one, and retention that is not fixed at 7 days). |
-| Storage above the plan | $2.8 per 100GB. Start includes 40GB. Pro includes 150GB. |
-| This weekly export | $0 of Appwrite spend. It uses the local disk of the machine that already runs it (a team machine or the Replit shell). No new bucket, no new paid dependency, no plan upgrade required to run the script. |
+| Start | From $10 per month. Pricing page: Daily backups, 7 days. Backups doc: not included (Pro and Enterprise only). |
+| Pro | From $25 per month. Daily backups, kept 7 days. Included in the plan. |
+| Enterprise | Custom price. Custom backup policies. |
+| Storage above the plan | $2.8 per 100GB. Pro includes 150GB. |
 
-If the project is on Free and someone wants Appwrite's own Daily backups, that is a plan purchase for Jason: Start from $10 per month if the console actually enables backups there, otherwise Pro from $25 per month. This ticket does not make that purchase.
+Do not store the weekly copies in Appwrite. That storage price is not the off-site bill.
 
-Storing the weekly copies **in Appwrite** would add storage at $2.8 per 100GB once the plan's included gigabytes are used up. Do not do that. Local disk avoids that charge.
+## What this change will not do to the live database
 
-A longer Appwrite retention than 7 days, or more than one built-in policy, is Enterprise and custom priced. That is also a purchase for Jason.
-
-## What this script will not change
-
-The live database is not dropped, renamed, or rewritten. The script's HTTP helper allows GET only. A restore, when a human does it later, goes into a new database and never over the live one.
+Nothing in the live database is dropped, renamed, retyped, or overwritten. The export's HTTP helper allows GET only. A restore, when a person does it later, goes into a new database first and follows the copy-back rules above.

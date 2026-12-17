@@ -95,6 +95,8 @@ function createFixture({ pageSize = 2, withFiles = false, errorOn = null } = {})
       password: 'hash-a',
       hash: 'secret-hash',
       hashOptions: { type: 'argon2' },
+      labels: ['member'],
+      status: true,
     },
     {
       $id: 'u2',
@@ -257,7 +259,7 @@ test('pagination walks every page until the cursor is exhausted', async () => {
   );
 });
 
-test('auth user projection keeps id, email, name, and created date only', () => {
+test('auth user projection keeps id, email, name, created date, labels, and status', () => {
   const projected = publicAuthUser({
     $id: 'u1',
     email: 'a@example.com',
@@ -266,13 +268,20 @@ test('auth user projection keeps id, email, name, and created date only', () => 
     password: 'hash-a',
     hash: 'secret-hash',
     hashOptions: { type: 'argon2' },
+    labels: ['member', { hidden: true }],
+    status: true,
   });
   assert.deepEqual(projected, {
     id: 'u1',
     email: 'a@example.com',
     name: 'A',
     createdAt: '2026-03-01T00:00:00.000Z',
+    labels: ['member'],
+    status: true,
   });
+  assert.equal(Object.hasOwn(projected, 'password'), false);
+  assert.equal(Object.hasOwn(projected, 'hash'), false);
+  assert.equal(Object.hasOwn(projected, 'hashOptions'), false);
 });
 
 test('export paginates tables, rows, and users and never writes the API key', async () => {
@@ -293,6 +302,11 @@ test('export paginates tables, rows, and users and never writes the API key', as
     assert.equal(result.manifest.tables.find((table) => table.id === 'support').rowCount, 0);
     assert.equal(result.manifest.authUsers.count, 3);
     assert.equal(result.manifest.authUsers.passwordsIncluded, false);
+    assert.deepEqual(result.manifest.authUsers.fields, [
+      'id', 'email', 'name', 'createdAt', 'labels', 'status',
+    ]);
+    assert.equal(typeof result.manifest.totalBytes, 'number');
+    assert.ok(result.manifest.totalBytes > 0);
     assert.equal(result.manifest.storage.included, false);
     assert.equal(result.manifest.readOnly, true);
 
@@ -304,7 +318,11 @@ test('export paginates tables, rows, and users and never writes the API key', as
     assert.equal(profiles[0].note, 'leaked [redacted]');
 
     const authUsers = JSON.parse(await fs.readFile(path.join(result.copyDir, 'auth-users.json'), 'utf8'));
-    assert.deepEqual(Object.keys(authUsers[0]).sort(), ['createdAt', 'email', 'id', 'name']);
+    assert.deepEqual(Object.keys(authUsers[0]).sort(), [
+      'createdAt', 'email', 'id', 'labels', 'name', 'status',
+    ]);
+    assert.deepEqual(authUsers[0].labels, ['member']);
+    assert.equal(authUsers[0].status, true);
     assert.equal(authUsers[2].createdAt, '2026-03-01T00:00:00.000Z');
     assert.equal(JSON.stringify(authUsers).includes('password'), false);
     assert.equal(JSON.stringify(authUsers).includes('hash'), false);
@@ -370,10 +388,43 @@ test('--with-files downloads bucket bytes and the default path does not', async 
     });
     assert.equal(result.manifest.storage.included, true);
     assert.equal(result.manifest.storage.fileCount, 1);
+    assert.ok(result.manifest.totalBytes >= fixture.fileBytes.length);
     const downloaded = await fs.readFile(path.join(result.copyDir, 'storage', 'audio', 'file1'));
     assert.deepEqual(downloaded, fixture.fileBytes);
     const files = await readTree(result.copyDir);
     assert.equal(treeHasSecret(files), false);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test('storageFileSink can keep a file without downloading it again', async () => {
+  const fixture = createFixture({ withFiles: true, pageSize: 25 });
+  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nevermore-backup-'));
+  const phases = [];
+  try {
+    const result = await runExport({
+      env: ENV,
+      outDir,
+      withFiles: true,
+      fetchImpl: fixture.fetchImpl,
+      pageSize: 25,
+      now: new Date('2026-12-16T18:05:00.000Z'),
+      onProgress: (event) => {
+        phases.push(event.phase);
+      },
+      storageFileSink: async (event) => {
+        phases.push(event.phase);
+        if (event.phase === 'before-download') return { skipDownload: true, size: 11 };
+        throw new Error('bytes should not be requested when the file is reused');
+      },
+    });
+    assert.equal(fixture.calls.some((call) => call.url.includes('/download')), false);
+    assert.equal(result.manifest.storage.buckets[0].files[0].size, 11);
+    assert.equal(result.manifest.storage.buckets[0].files[0].file, 'storage/audio/file1');
+    await assert.rejects(() => fs.access(path.join(result.copyDir, 'storage', 'audio', 'file1')));
+    assert.ok(phases.includes('file'));
+    assert.ok(phases.includes('before-download'));
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }

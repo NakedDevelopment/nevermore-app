@@ -64,6 +64,42 @@
                 { "key": "BREVO_API_KEY" },
                 { "key": "SUPPORT_INBOX_EMAIL" }
             ]
+        },
+        {
+            "$id": "weekly-offsite-backup",
+            "name": "weekly-offsite-backup",
+            "runtime": "node-22",
+            "entrypoint": "src/main.js",
+            "commands": "npm install",
+            "path": "functions/weekly-offsite-backup",
+            "execute": [],
+            "enabled": true,
+            "logging": true,
+            "schedule": "0 2 * * 0",
+            "timeout": 900,
+            "scopes": [
+                "tables.read",
+                "rows.read",
+                "users.read",
+                "buckets.read",
+                "files.read"
+            ],
+            "variables": [
+                { "key": "APPWRITE_ENDPOINT" },
+                { "key": "APPWRITE_PROJECT_ID" },
+                { "key": "APPWRITE_DATABASE_ID" },
+                { "key": "APPWRITE_BACKUP_API_KEY" },
+                { "key": "APPWRITE_STORAGE_BUCKET_ID" },
+                { "key": "BACKUP_TARGET_ENDPOINT" },
+                { "key": "BACKUP_TARGET_REGION" },
+                { "key": "BACKUP_TARGET_BUCKET" },
+                { "key": "BACKUP_TARGET_ACCESS_KEY_ID" },
+                { "key": "BACKUP_TARGET_SECRET_ACCESS_KEY" },
+                { "key": "BACKUP_FUNCTION_TIMEOUT_SECONDS" },
+                { "key": "BACKUP_TARGET_PREFIX" },
+                { "key": "BACKUP_TARGET_FORCE_PATH_STYLE" },
+                { "key": "BACKUP_FULL_FILE_DOWNLOAD" }
+            ]
         }
     ]
 }

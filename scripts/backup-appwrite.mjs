@@ -1,10 +1,14 @@
 /**
  * Read-only Appwrite export for Nevermore.
  *
- * Writes timestamped JSON under a local folder (default ./backups/, gitignored).
- * Does not import dotenv and does not read the committed .env. Pass credentials
- * in the shell. The API key is sent only as the X-Appwrite-Key header and is
- * never printed or written. HTTP is GET-only.
+ * Writes timestamped JSON under the folder passed with --out (default ./backups/,
+ * gitignored). Does not import dotenv and does not read the committed .env.
+ * Pass credentials in the shell. The API key is sent only as the X-Appwrite-Key
+ * header and is never printed or written. HTTP is GET-only.
+ *
+ * The weekly off-site function imports this file. The copy under
+ * functions/weekly-offsite-backup/src/ must stay byte-identical. Do not edit
+ * that copy; run npm run backup:stage-function.
  *
  * Env names: APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, APPWRITE_DATABASE_ID,
  * APPWRITE_BACKUP_API_KEY. Optional folder: APPWRITE_BACKUP_DIR or --out.
@@ -242,11 +246,20 @@ export function publicAuthUser(user) {
   if (!user || typeof user !== 'object') {
     throw new Error('Auth user record was not an object.');
   }
+  const labels = Array.isArray(user.labels)
+    ? user.labels.filter((label) => typeof label === 'string')
+    : [];
+  let status = null;
+  if (typeof user.status === 'boolean' || typeof user.status === 'string' || typeof user.status === 'number') {
+    status = user.status;
+  }
   return {
     id: user.$id ?? user.id ?? null,
     email: user.email ?? null,
     name: user.name ?? null,
     createdAt: user.$createdAt ?? user.registration ?? null,
+    labels,
+    status,
   };
 }
 
@@ -419,6 +432,7 @@ async function writeJson(file, value, secret) {
   assertTextHasNoSecret(text, secret);
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, text, 'utf8');
+  return Buffer.byteLength(text);
 }
 
 export async function runExport({
@@ -430,6 +444,8 @@ export async function runExport({
   now = new Date(),
   pageSize = PAGE_SIZE,
   stdout = () => {},
+  storageFileSink = null,
+  onProgress = null,
 } = {}) {
   const config = requireBackupEnv(env);
   const client = createClient(config, fetchImpl);
@@ -452,9 +468,14 @@ export async function runExport({
   const databasePath = `/tablesdb/${encodeURIComponent(config.databaseId)}`;
   const tables = await listAll(client.get, `${databasePath}/tables`, 'tables', pageSize);
   const tableEntries = [];
+  let payloadBytes = 0;
+  const report = async (event) => {
+    if (typeof onProgress === 'function') await onProgress(event);
+  };
   for (const table of tables) {
     const tableId = table.$id;
     if (!tableId) throw new Error('A table list entry had no id.');
+    await report({ phase: 'table', tableId });
     const fileName = `${safeFileName(tableId)}.json`;
     const relativeFile = path.posix.join('tables', fileName);
     const rows = await listAll(
@@ -463,7 +484,7 @@ export async function runExport({
       'rows',
       pageSize,
     );
-    await writeJson(path.join(copyDir, 'tables', fileName), rows, config.apiKey);
+    payloadBytes += await writeJson(path.join(copyDir, 'tables', fileName), rows, config.apiKey);
     tableEntries.push({
       id: tableId,
       name: table.name ?? tableId,
@@ -472,9 +493,10 @@ export async function runExport({
     });
   }
 
+  await report({ phase: 'users' });
   const users = await listAll(client.get, '/users', 'users', pageSize);
   const authUsers = users.map((user) => publicAuthUser(user));
-  await writeJson(path.join(copyDir, 'auth-users.json'), authUsers, config.apiKey);
+  payloadBytes += await writeJson(path.join(copyDir, 'auth-users.json'), authUsers, config.apiKey);
 
   const storage = {
     included: false,
@@ -497,21 +519,53 @@ export async function runExport({
       for (const file of files) {
         const fileId = file.$id;
         if (!fileId) throw new Error('A storage file entry had no id.');
+        await report({ phase: 'file', bucketId, fileId });
         const relativeFile = path.posix.join(
           'storage',
           safeFileName(bucketId),
           safeFileName(fileId),
         );
-        const downloaded = await client.getBytes(
-          `/storage/buckets/${encodeURIComponent(bucketId)}/files/${encodeURIComponent(fileId)}/download`,
-        );
-        const absolute = path.join(copyDir, ...relativeFile.split('/'));
-        await fs.mkdir(path.dirname(absolute), { recursive: true });
-        await fs.writeFile(absolute, downloaded.bytes);
+        const downloadPath = `/storage/buckets/${encodeURIComponent(bucketId)}/files/${encodeURIComponent(fileId)}/download`;
+        let reportedSize;
+        let storedBytes;
+        if (typeof storageFileSink === 'function') {
+          const decision = await storageFileSink({
+            phase: 'before-download',
+            bucketId,
+            file,
+            relativeFile,
+          });
+          if (decision && decision.skipDownload) {
+            reportedSize = decision.size ?? file.sizeOriginal ?? file.size;
+            if (typeof reportedSize !== 'number') {
+              throw new Error(`Reused storage file ${fileId} is missing a size.`);
+            }
+            storedBytes = reportedSize;
+          } else {
+            const downloaded = await client.getBytes(downloadPath);
+            reportedSize = file.sizeOriginal ?? file.size ?? downloaded.bytes.length;
+            storedBytes = downloaded.bytes.length;
+            await storageFileSink({
+              phase: 'bytes',
+              bucketId,
+              file,
+              relativeFile,
+              bytes: downloaded.bytes,
+            });
+          }
+        } else {
+          const downloaded = await client.getBytes(downloadPath);
+          reportedSize = file.sizeOriginal ?? file.size ?? downloaded.bytes.length;
+          storedBytes = downloaded.bytes.length;
+          const absolute = path.join(copyDir, ...relativeFile.split('/'));
+          await fs.mkdir(path.dirname(absolute), { recursive: true });
+          await fs.writeFile(absolute, downloaded.bytes);
+        }
+        payloadBytes += storedBytes;
         fileEntries.push({
           id: fileId,
           name: file.name ?? null,
-          size: file.sizeOriginal ?? file.size ?? downloaded.bytes.length,
+          size: reportedSize,
           mimeType: file.mimeType ?? null,
           file: relativeFile,
         });
@@ -531,6 +585,7 @@ export async function runExport({
     version: 1,
     createdAt: now.toISOString(),
     readOnly: true,
+    totalBytes: payloadBytes,
     endpointHost: config.endpointHost,
     projectId: config.projectId,
     databaseId: config.databaseId,
@@ -538,7 +593,7 @@ export async function runExport({
     authUsers: {
       count: authUsers.length,
       file: 'auth-users.json',
-      fields: ['id', 'email', 'name', 'createdAt'],
+      fields: ['id', 'email', 'name', 'createdAt', 'labels', 'status'],
       passwordsIncluded: false,
     },
     storage,
