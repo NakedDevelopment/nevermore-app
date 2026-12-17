@@ -42,7 +42,7 @@ Do not put the weekly copy in an Appwrite bucket. That would bill Appwrite stora
 - **Appwrite built-in, Pro:** Daily, **7 days**. The price page lists no extra fee for those backups. Enterprise is custom.
 - **Manual backups:** kept until a person deletes them in the console. Take one before every schema or data change.
 - **Weekly off-site copy, after each successful run:** the newest copy in each of the **4** newest ISO weeks and the newest copy in each of the **6** newest calendar months. A copy that is the newest in its week or the newest in its month stays. The rules are `selectCopiesToKeep` in `scripts/backup-appwrite.mjs`. With a steady weekly run that is about four recent weeklies plus the older monthly keepers (a copy can count as both).
-- Prune deletes objects only inside folders whose names are `backup-YYYYMMDDTHHMMSSZ` and whose `manifest.json` has `"format": "nevermore-appwrite-backup"`. Other keys in the bucket, including a prefix that is not a `backup-*` folder, are left alone. A folder with a missing or different manifest is left alone. The function never deletes outside that set.
+- Prune deletes objects only inside folders whose names are `backup-YYYYMMDDTHHMMSSZ` and whose `manifest.json` has `"format": "nevermore-appwrite-backup"` and `"status": "complete"` (a copy from before status existed counts as complete). A folder with `"status": "partial"`, a missing manifest, or a different format is left alone. Prune also keeps the newest complete snapshot even when it is the only one. Other keys in the bucket, including a prefix that is not a `backup-*` folder, are left alone. The function never deletes outside that set.
 
 ## Who can restore
 
@@ -77,7 +77,7 @@ Off-site target (S3-compatible, R2 or B2):
 - `BACKUP_TARGET_ENDPOINT` — `https://<accountid>.r2.cloudflarestorage.com` or `https://s3.<region>.backblazeb2.com`. `https` only. No path, query, or key in the URL.
 - `BACKUP_TARGET_REGION` — `auto` for R2, or the region in the B2 endpoint (the provider shows it).
 - `BACKUP_TARGET_BUCKET` — the one backup bucket.
-- `BACKUP_TARGET_ACCESS_KEY_ID` — key id that can write only to that bucket (and prefix, if set).
+- `BACKUP_TARGET_ACCESS_KEY_ID` — key id that can put, list, get, and delete objects only in that bucket (and prefix, if set). List and get let the next run skip files already uploaded. Delete is only for old `backup-*` folders and for table JSON from a run that did not finish.
 - `BACKUP_TARGET_SECRET_ACCESS_KEY` — the matching secret.
 - `BACKUP_FUNCTION_TIMEOUT_SECONDS` — the same whole number as the function timeout. The config ships `900`. If the console rejects 900, set both to the highest value it allows (at least 120, at most 3600).
 - `BACKUP_TARGET_PREFIX` — folder in front of each copy, such as `nevermore`. The runbook's examples use that prefix.
@@ -96,10 +96,11 @@ They are not function variables. They are not required for the weekly run.
 
 `backup-YYYYMMDDTHHMMSSZ/` (under the prefix, when set):
 
-- `manifest.json` — per-table row counts, Auth user count, file count, `totalBytes` (table JSON + `auth-users.json` + storage file bytes), host, project id, database id. No API key. `passwordsIncluded` is false.
-- `tables/<tableId>.json` — every row for that table.
-- `auth-users.json` — id, email, name, createdAt, labels, status. No password and no hash.
-- `storage/<bucketId>/<fileId>` — file bytes kept under the file id.
+- `manifest.json` — `"status": "complete"` or `"status": "partial"`, per-table row counts, Auth user count, file count, `totalBytes` (table JSON + `auth-users.json` + `schema.json` + storage file bytes), host, project id, database id, and a `schema` pointer. No API key. `passwordsIncluded` is false. Only `"complete"` is a restore source.
+- `schema.json` — table names plus column (attribute) and index definitions from `tables.read`, so a later importer can rebuild them.
+- `tables/<tableId>.json` — every row for that table. These files are written only when the snapshot is complete.
+- `auth-users.json` — id, email, name, createdAt, labels, status. No password and no hash. Written only when the snapshot is complete.
+- `storage/<bucketId>/<fileId>` — file bytes kept under the file id. Files already uploaded stay in the folder if the run stops early.
 
 `totalBytes` is the size to multiply for the off-site bill. It does not include `manifest.json` itself.
 
@@ -110,6 +111,10 @@ A person with console access opens Functions → `weekly-offsite-backup` → Exe
 A successful execution log is one line: `copy=backup-... tables=... rows=... authUsers=... storageFiles=... totalBytes=... reusedFiles=... downloadedFiles=... pruned=...`.
 
 A failed execution is a failed run in that function's logs. The log line is the reason, with key values replaced by `[redacted]`. The run also stops itself when it is within 60 seconds of `BACKUP_FUNCTION_TIMEOUT_SECONDS`, and that reason is the failure. Fix the timeout (or set `BACKUP_FULL_FILE_DOWNLOAD` only when a full download is required) before the next Sunday. Do not treat a platform kill with no reason as success.
+
+A large audio bucket can take longer than one 900 second run (the function stops itself 60 seconds before that). Files already uploaded stay in that `backup-*` folder. The next Execute continues the same folder and skips those files. Table rows, Auth users, and `schema.json` are uploaded only when the snapshot can be marked complete. Repeat Execute until the newest folder's `manifest.json` has `"status": "complete"`. A `"partial"` folder is not a restore source and is not pruned. Confirm one complete copy by opening that manifest and checking `"status": "complete"`, then checking `storage.fileCount` against the bucket.
+
+To seed the files once from a machine that already has the read-only Appwrite variables, run `npm run backup:appwrite -- --with-files`. That writes one complete folder on that machine, including `schema.json`. It does not upload to the off-site bucket. `npm run backup:stage-function` only copies the export script into the function folder. It does not export data.
 
 The shell script remains for an offline check and for the drill compare:
 
@@ -136,7 +141,7 @@ This change does not deploy. A bot does not create keys, set variable values, or
    - Execute access empty, so the app cannot call it. The schedule still runs. If the console Execute button is denied, add only the person who will run it by hand, not Any and not guests.
    - Scopes: the five read scopes above. No write scope.
 4. Create the Appwrite key with only those five scopes. Put it in `APPWRITE_BACKUP_API_KEY`.
-5. Jason chooses the provider, creates the bucket, creates a key that can write only there, and pays for it. A person then sets the `BACKUP_TARGET_*` variables and `BACKUP_FUNCTION_TIMEOUT_SECONDS` to match the timeout.
+5. Jason chooses the provider, creates the bucket, creates a key that can put, list, get, and delete only there, and pays for it. A person then sets the `BACKUP_TARGET_*` variables and `BACKUP_FUNCTION_TIMEOUT_SECONDS` to match the timeout.
 6. Do not run the function against the live project until those variables are set. The first execution is a person pressing Execute, then checking that the execution succeeded and that the dated folder is in the bucket.
 
 ## Failure check (person)

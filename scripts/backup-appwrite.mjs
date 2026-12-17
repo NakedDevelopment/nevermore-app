@@ -109,9 +109,12 @@ export function requireBackupEnv(env) {
   };
 }
 
-export function withQueries(resourcePath, cursor, limit = PAGE_SIZE) {
+export function withQueries(resourcePath, cursor, limit = PAGE_SIZE, orderAttribute = '$id') {
   const params = new URLSearchParams();
-  const queries = [JSON.stringify({ method: 'limit', values: [limit] })];
+  const queries = [
+    JSON.stringify({ method: 'orderAsc', attribute: orderAttribute }),
+    JSON.stringify({ method: 'limit', values: [limit] }),
+  ];
   if (cursor) {
     queries.push(JSON.stringify({ method: 'cursorAfter', values: [cursor] }));
   }
@@ -121,10 +124,17 @@ export function withQueries(resourcePath, cursor, limit = PAGE_SIZE) {
   return `${resourcePath}?${params.toString()}`;
 }
 
-export async function paginateList(fetchPage, pageSize = PAGE_SIZE) {
+export function cursorOf(item, orderAttribute = '$id') {
+  const value = item?.[orderAttribute];
+  if (typeof value === 'string' && value.length > 0) return value;
+  return null;
+}
+
+export async function paginateList(fetchPage, pageSize = PAGE_SIZE, orderAttribute = '$id') {
   const items = [];
   let cursor = '';
   const seenCursors = new Set();
+  const seenIds = new Set();
   for (;;) {
     if (cursor) {
       if (seenCursors.has(cursor)) {
@@ -137,17 +147,30 @@ export async function paginateList(fetchPage, pageSize = PAGE_SIZE) {
     if (!Array.isArray(rows)) {
       throw new Error('Pagination stopped: page was not a list.');
     }
+    if (rows.length > pageSize) {
+      throw new Error('Pagination stopped: page was longer than the limit.');
+    }
     if (rows.length === 0) break;
+    for (const row of rows) {
+      const id = cursorOf(row, orderAttribute);
+      if (!id) throw new Error('Pagination stopped: an item had no id.');
+      if (seenIds.has(id)) throw new Error(`Pagination stopped: duplicate id ${id}.`);
+      seenIds.add(id);
+    }
     items.push(...rows);
-    if (typeof page.total === 'number' && items.length >= page.total) break;
     if (rows.length < pageSize) break;
-    const lastId = rows[rows.length - 1]?.$id;
-    if (typeof lastId !== 'string' || lastId.length === 0 || lastId === cursor) {
+    const lastId = cursorOf(rows[rows.length - 1], orderAttribute);
+    if (!lastId || lastId === cursor) {
       throw new Error('Pagination stopped: cursor did not advance.');
     }
     cursor = lastId;
   }
   return items;
+}
+
+export function isCompleteSnapshot(manifest) {
+  if (!manifest || manifest.format !== BACKUP_FORMAT) return false;
+  return !manifest.status || manifest.status === 'complete';
 }
 
 export async function appwriteRequest({
@@ -232,14 +255,14 @@ function createClient(config, fetchImpl) {
   };
 }
 
-async function listAll(get, resourcePath, field, pageSize) {
+async function listAll(get, resourcePath, field, pageSize, orderAttribute = '$id') {
   return paginateList(async (cursor) => {
-    const body = await get(withQueries(resourcePath, cursor, pageSize));
+    const body = await get(withQueries(resourcePath, cursor, pageSize, orderAttribute));
     if (!body || !Array.isArray(body[field])) {
       throw new Error(`Unexpected list response: missing ${field}.`);
     }
-    return { items: body[field], total: body.total };
-  }, pageSize);
+    return { items: body[field] };
+  }, pageSize, orderAttribute);
 }
 
 export function publicAuthUser(user) {
@@ -401,7 +424,7 @@ export async function pruneBackupFolder(outDir, options = {}) {
       skipped.push(dirent.name);
       continue;
     }
-    if (!manifest || manifest.format !== BACKUP_FORMAT) {
+    if (!isCompleteSnapshot(manifest)) {
       skipped.push(dirent.name);
       continue;
     }
@@ -411,6 +434,8 @@ export async function pruneBackupFolder(outDir, options = {}) {
     });
   }
   const kept = selectCopiesToKeep(copies, options);
+  const newest = [...copies].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  if (newest) kept.add(newest.id);
   const deleted = [];
   for (const copy of copies) {
     if (kept.has(copy.id)) continue;
@@ -446,6 +471,7 @@ export async function runExport({
   stdout = () => {},
   storageFileSink = null,
   onProgress = null,
+  folderName = null,
 } = {}) {
   const config = requireBackupEnv(env);
   const client = createClient(config, fetchImpl);
@@ -453,7 +479,7 @@ export async function runExport({
   if (root === path.parse(root).root) {
     throw new Error('Refusing to use the filesystem root as the backup folder.');
   }
-  const folder = backupFolderName(now);
+  const folder = folderName || backupFolderName(now);
   const copyDir = path.join(root, folder);
   await fs.mkdir(root, { recursive: true });
   try {
@@ -468,6 +494,7 @@ export async function runExport({
   const databasePath = `/tablesdb/${encodeURIComponent(config.databaseId)}`;
   const tables = await listAll(client.get, `${databasePath}/tables`, 'tables', pageSize);
   const tableEntries = [];
+  const schemaTables = [];
   let payloadBytes = 0;
   const report = async (event) => {
     if (typeof onProgress === 'function') await onProgress(event);
@@ -485,6 +512,26 @@ export async function runExport({
       pageSize,
     );
     payloadBytes += await writeJson(path.join(copyDir, 'tables', fileName), rows, config.apiKey);
+    const columns = await listAll(
+      client.get,
+      `${databasePath}/tables/${encodeURIComponent(tableId)}/columns`,
+      'columns',
+      pageSize,
+      'key',
+    );
+    const indexes = await listAll(
+      client.get,
+      `${databasePath}/tables/${encodeURIComponent(tableId)}/indexes`,
+      'indexes',
+      pageSize,
+      'key',
+    );
+    schemaTables.push({
+      id: tableId,
+      name: table.name ?? tableId,
+      columns,
+      indexes,
+    });
     tableEntries.push({
       id: tableId,
       name: table.name ?? tableId,
@@ -492,6 +539,9 @@ export async function runExport({
       file: relativeFile,
     });
   }
+  const columnCount = schemaTables.reduce((sum, table) => sum + table.columns.length, 0);
+  const indexCount = schemaTables.reduce((sum, table) => sum + table.indexes.length, 0);
+  payloadBytes += await writeJson(path.join(copyDir, 'schema.json'), { tables: schemaTables }, config.apiKey);
 
   await report({ phase: 'users' });
   const users = await listAll(client.get, '/users', 'users', pageSize);
@@ -583,8 +633,15 @@ export async function runExport({
   const manifest = {
     format: BACKUP_FORMAT,
     version: 1,
+    status: 'complete',
     createdAt: now.toISOString(),
     readOnly: true,
+    schema: {
+      file: 'schema.json',
+      tableCount: schemaTables.length,
+      columnCount,
+      indexCount,
+    },
     totalBytes: payloadBytes,
     endpointHost: config.endpointHost,
     projectId: config.projectId,

@@ -154,6 +154,12 @@ function createFixture({ pageSize = 2, withFiles = false, errorOn = null } = {})
       const page = pageOf(files, queries);
       return jsonResponse({ total: page.total, files: page.items });
     }
+    if (pathname.endsWith('/columns')) {
+      return jsonResponse({ total: 0, columns: [] });
+    }
+    if (pathname.endsWith('/indexes')) {
+      return jsonResponse({ total: 0, indexes: [] });
+    }
     if (pathname === '/v1/storage/buckets/audio/files/file1/download') {
       return {
         ok: true,
@@ -255,8 +261,79 @@ test('pagination walks every page until the cursor is exhausted', async () => {
 
   await assert.rejects(
     () => paginateList(async () => ({ items: [{ $id: 'same' }, { $id: 'same' }], total: 99 }), 2),
-    /cursor did not advance/,
+    /duplicate id same/,
   );
+  await assert.rejects(
+    () => paginateList(async () => ({ items: [{ $id: 'a' }, { $id: 'b' }, { $id: 'c' }], total: 1 }), 2),
+    /longer than the limit/,
+  );
+  await assert.rejects(
+    () => paginateList(async () => ({ items: { $id: 'a' }, total: 1 }), 2),
+    /not a list/,
+  );
+});
+
+test('a capped total of 5000 does not stop a 5200-row export', async () => {
+  const rowCount = 5200;
+  const pageSize = 100;
+  const rows = Array.from({ length: rowCount }, (_, index) => ({
+    $id: `row-${String(index).padStart(5, '0')}`,
+  }));
+  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nevermore-capped-total-'));
+  const fetchImpl = async (url) => {
+    const pathname = new URL(url).pathname;
+    const queries = queriesFrom(url);
+    const order = queries.find((query) => query.method === 'orderAsc');
+    const limit = queries.find((query) => query.method === 'limit')?.values?.[0];
+    const cursor = queries.find((query) => query.method === 'cursorAfter')?.values?.[0] || '';
+    assert.equal(limit, pageSize);
+    const slice = (items, attribute) => {
+      assert.equal(order.attribute, attribute);
+      let start = 0;
+      if (cursor) {
+        const index = items.findIndex((item) => item[attribute] === cursor);
+        if (index === -1) throw new Error(`missing cursor ${cursor}`);
+        start = index + 1;
+      }
+      return items.slice(start, start + limit);
+    };
+    if (pathname === '/v1/tablesdb/database_test/tables') {
+      return jsonResponse({ total: 5000, tables: slice([{ $id: 'notes', name: 'notes' }], '$id') });
+    }
+    if (pathname.endsWith('/rows')) {
+      return jsonResponse({ total: 5000, rows: slice(rows, '$id') });
+    }
+    if (pathname.endsWith('/columns')) {
+      return jsonResponse({ total: 5000, columns: slice([], 'key') });
+    }
+    if (pathname.endsWith('/indexes')) {
+      return jsonResponse({ total: 5000, indexes: slice([], 'key') });
+    }
+    if (pathname === '/v1/users') {
+      return jsonResponse({ total: 5000, users: [] });
+    }
+    throw new Error(`unexpected URL ${pathname}`);
+  };
+  try {
+    const result = await runExport({
+      env: ENV,
+      outDir,
+      fetchImpl,
+      pageSize,
+      now: new Date('2026-12-16T04:00:00.000Z'),
+    });
+    assert.equal(result.manifest.status, 'complete');
+    assert.equal(result.manifest.tables[0].rowCount, rowCount);
+    const written = JSON.parse(await fs.readFile(
+      path.join(result.copyDir, 'tables/notes.json'),
+      'utf8',
+    ));
+    assert.equal(written.length, rowCount);
+    assert.equal(written[0].$id, 'row-00000');
+    assert.equal(written[rowCount - 1].$id, 'row-05199');
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
 });
 
 test('auth user projection keeps id, email, name, created date, labels, and status', () => {
@@ -488,6 +565,14 @@ test('prune deletes only older backup copies inside the target folder', async ()
       }));
       await fs.writeFile(path.join(outDir, name, 'marker.txt'), name);
     }
+    const partial = backupFolderName(new Date('2026-07-20T12:00:00.000Z'));
+    await fs.mkdir(path.join(outDir, partial, 'storage', 'audio'), { recursive: true });
+    await fs.writeFile(path.join(outDir, partial, 'manifest.json'), JSON.stringify({
+      format: BACKUP_FORMAT,
+      status: 'partial',
+      createdAt: '2026-07-20T12:00:00.000Z',
+    }));
+    await fs.writeFile(path.join(outDir, partial, 'storage', 'audio', 'kept.bin'), 'kept');
     await fs.writeFile(path.join(outDir, 'notes.txt'), 'keep me');
     await fs.mkdir(path.join(outDir, 'exports-manual'));
     await fs.writeFile(path.join(outDir, 'exports-manual', 'keep.txt'), 'keep');
@@ -514,6 +599,9 @@ test('prune deletes only older backup copies inside the target folder', async ()
       JSON.parse(await fs.readFile(path.join(outDir, foreign, 'manifest.json'), 'utf8')).format,
       'other-tool',
     );
+    assert.equal(result.kept.includes('backup-20260714T120000Z'), true);
+    assert.equal(result.deleted.includes(partial), false);
+    assert.equal(await fs.readFile(path.join(outDir, partial, 'storage', 'audio', 'kept.bin'), 'utf8'), 'kept');
     for (const id of result.kept) {
       await fs.access(path.join(outDir, id, 'marker.txt'));
     }
@@ -547,8 +635,9 @@ test('compare is a read-only row-count check against the manifest', async () => 
     const match = parsed.pathname.match(/\/tables\/([^/]+)\/rows$/);
     const tableId = decodeURIComponent(match[1]);
     const queries = queriesFrom(url);
-    assert.equal(queries[0].method, 'limit');
-    assert.deepEqual(queries[0].values, [1]);
+    const limit = queries.find((query) => query.method === 'limit');
+    assert.equal(limit.method, 'limit');
+    assert.deepEqual(limit.values, [1]);
     return jsonResponse({ total: totals[tableId], rows: [] });
   };
   try {
@@ -618,4 +707,41 @@ test('cli fails clearly when the required env vars are absent', () => {
   }
   assert.equal(output.includes(API_KEY), false);
   assert.doesNotMatch(output, /X-Appwrite-Key/);
+});
+
+test('export writes table columns and indexes for a later importer', async () => {
+  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nevermore-schema-'));
+  const column = { key: 'displayName', type: 'string', required: true, size: 128 };
+  const index = { key: 'idx_display_name', type: 'key', attributes: ['displayName'] };
+  const fetchImpl = async (url) => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/v1/tablesdb/database_test/tables') {
+      return jsonResponse({ total: 1, tables: [{ $id: 'user_profiles', name: 'Profiles' }] });
+    }
+    if (pathname.endsWith('/rows')) return jsonResponse({ total: 0, rows: [] });
+    if (pathname.endsWith('/columns')) return jsonResponse({ total: 1, columns: [column] });
+    if (pathname.endsWith('/indexes')) return jsonResponse({ total: 1, indexes: [index] });
+    if (pathname === '/v1/users') return jsonResponse({ total: 0, users: [] });
+    throw new Error(`unexpected URL ${pathname}`);
+  };
+  try {
+    const result = await runExport({
+      env: ENV,
+      outDir,
+      fetchImpl,
+      now: new Date('2026-12-16T05:00:00.000Z'),
+    });
+    const schema = JSON.parse(await fs.readFile(path.join(result.copyDir, 'schema.json'), 'utf8'));
+    assert.equal(schema.tables.length, 1);
+    assert.equal(schema.tables[0].id, 'user_profiles');
+    assert.deepEqual(schema.tables[0].columns, [column]);
+    assert.deepEqual(schema.tables[0].indexes, [index]);
+    assert.equal(result.manifest.schema.file, 'schema.json');
+    assert.equal(result.manifest.schema.tableCount, 1);
+    assert.equal(result.manifest.schema.columnCount, 1);
+    assert.equal(result.manifest.schema.indexCount, 1);
+    assert.equal(result.manifest.status, 'complete');
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
 });
