@@ -70,7 +70,18 @@ Each build takes ~15-25 min in Expo's cloud. You'll get a download link:
 
 ### Production builds for the stores
 
-Android `versionCode` and iOS `buildNumber` come from the EAS remote version source. `eas.json` sets `cli.appVersionSource` to `remote`. Nobody bumps those fields in `app.json` anymore. Production builds auto-increment them.
+`expo.version` is the marketing version. It lives in `app.json` (currently `1.0.4`) and is bumped there by hand.
+
+Android `versionCode` and iOS `buildNumber` come from the EAS remote version source. `eas.json` sets `cli.appVersionSource` to `remote`. Nobody bumps those fields in `app.json` anymore. Production builds auto-increment them. The iOS `buildNumber` was seeded at `127`, so the next production build is `128`.
+
+iOS:
+
+```bash
+eas build --profile production --platform ios
+eas submit --profile production --platform ios --latest
+```
+
+Then finish review in App Store Connect.
 
 Play submits use the service-account key stored in EAS credentials for `com.nevermoreapp`.
 

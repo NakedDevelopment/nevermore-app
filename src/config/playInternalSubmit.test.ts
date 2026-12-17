@@ -44,13 +44,13 @@ describe('Play internal submit config', () => {
     assert.equal(eas.build?.['production-apk'], undefined);
   });
 
-  it('leaves app.json version fields as local hints', () => {
+  it('keeps the marketing version in app.json and omits remote build numbers', () => {
     const app = JSON.parse(read('app.json')) as {
-      expo: { version: string; ios: { buildNumber: string }; android: { versionCode: number } };
+      expo: { version: string; ios: Record<string, unknown>; android: Record<string, unknown> };
     };
     assert.equal(app.expo.version, '1.0.4');
-    assert.equal(app.expo.android.versionCode, 25);
-    assert.equal(app.expo.ios.buildNumber, '127');
+    assert.equal(Object.hasOwn(app.expo.ios, 'buildNumber'), false);
+    assert.equal(Object.hasOwn(app.expo.android, 'versionCode'), false);
   });
 
   it('documents the version seed and both upload commands', () => {
