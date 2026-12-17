@@ -146,7 +146,7 @@ This change does not deploy. A bot does not create keys, set variable values, or
 
 ## Failure check (person)
 
-On the first business day of each month, Jason checks that the newest `backup-*` folder is under 8 days old and writes the date in the log below. He can replace his name here if he hands the check to someone else.
+On the first business day of each month, Jason checks the newest folder whose manifest status is complete, by its completion date. That date should be under 8 days old. He writes it in the log below. He can replace his name here if he hands the check to someone else.
 
 | Date checked | Newest folder | Under 8 days | Checker |
 | --- | --- | --- | --- |

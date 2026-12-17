@@ -696,6 +696,9 @@ export async function verifyManifestFiles(manifestPath) {
   const absoluteManifest = path.resolve(manifestPath);
   const manifest = JSON.parse(await fs.readFile(absoluteManifest, 'utf8'));
   const copyDir = path.dirname(absoluteManifest);
+  if (manifest.status === 'partial') {
+    return { ok: false, problems: ['partial copy'], manifest };
+  }
   const problems = [];
   if (manifest.format !== BACKUP_FORMAT) {
     problems.push('manifest format is not a Nevermore backup.');

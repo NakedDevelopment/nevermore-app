@@ -745,3 +745,22 @@ test('export writes table columns and indexes for a later importer', async () =>
     await fs.rm(outDir, { recursive: true, force: true });
   }
 });
+
+test('verify-manifest reports partial copy instead of a missing file', async () => {
+  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nevermore-partial-manifest-'));
+  const copyDir = path.join(outDir, 'backup-20261216T160000Z');
+  await fs.mkdir(copyDir, { recursive: true });
+  await fs.writeFile(path.join(copyDir, 'manifest.json'), `${JSON.stringify({
+    format: BACKUP_FORMAT,
+    status: 'partial',
+    tables: [{ id: 'notes', file: 'tables/notes.json', rowCount: 1 }],
+    authUsers: { file: 'auth-users.json', count: 1 },
+  }, null, 2)}\n`);
+  try {
+    const result = await verifyManifestFiles(path.join(copyDir, 'manifest.json'));
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.problems, ['partial copy']);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
