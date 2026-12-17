@@ -234,7 +234,7 @@ export async function pruneOffsiteCopies({ s3, prefix, exportApi }) {
       skipped.push(folder);
       continue;
     }
-    if (!manifest || manifest.format !== BACKUP_FORMAT) {
+    if (!exportApi.isCompleteSnapshot(manifest)) {
       skipped.push(folder);
       continue;
     }
@@ -247,6 +247,8 @@ export async function pruneOffsiteCopies({ s3, prefix, exportApi }) {
     });
   }
   const kept = selectCopiesToKeep(copies.map((copy) => ({ id: copy.id, createdAt: copy.createdAt })));
+  const newestComplete = [...copies].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  if (newestComplete) kept.add(newestComplete.id);
   const deleteKeys = [];
   const deleted = [];
   for (const copy of copies) {
@@ -265,27 +267,50 @@ export async function pruneOffsiteCopies({ s3, prefix, exportApi }) {
   };
 }
 
-async function newestPreviousManifest({ s3, prefix, folder, exportApi }) {
-  const listed = await s3.listObjects({ prefix: prefix ? `${prefix}/` : '' });
-  const manifests = [];
-  for (const item of listed) {
-    const relative = relativeKey(item.key, prefix);
-    if (!relative || !relative.endsWith('/manifest.json')) continue;
-    const name = relative.slice(0, -'/manifest.json'.length);
-    if (name.includes('/') || name === folder || !exportApi.parseBackupFolderName(name)) continue;
-    manifests.push(name);
-  }
-  manifests.sort();
-  const previous = manifests[manifests.length - 1];
-  if (!previous) return null;
+async function readManifest(s3, key) {
   try {
-    const body = await s3.getObject({ key: joinKey(prefix, previous, 'manifest.json') });
-    const manifest = JSON.parse(body.toString('utf8'));
-    if (!manifest || manifest.format !== exportApi.BACKUP_FORMAT) return null;
-    return { folder: previous, manifest };
+    return JSON.parse((await s3.getObject({ key })).toString('utf8'));
   } catch {
     return null;
   }
+}
+
+async function inspectBackupFolders(s3, prefix, exportApi) {
+  const listed = await s3.listObjects({ prefix: prefix ? `${prefix}/` : '' });
+  const groups = new Map();
+  for (const item of listed) {
+    const relative = relativeKey(item.key, prefix);
+    if (!relative) continue;
+    const folder = relative.split('/')[0];
+    if (!exportApi.parseBackupFolderName(folder) || !relative.startsWith(`${folder}/`)) continue;
+    if (!groups.has(folder)) groups.set(folder, []);
+    groups.get(folder).push(item);
+  }
+  const folders = [];
+  for (const [name, items] of groups) {
+    const manifestKey = joinKey(prefix, name, 'manifest.json');
+    const hasManifest = items.some((item) => item.key === manifestKey);
+    const manifest = hasManifest ? await readManifest(s3, manifestKey) : null;
+    const storage = new Map();
+    for (const item of items) {
+      const relative = relativeKey(item.key, prefix);
+      if (!relative.startsWith(`${name}/storage/`)) continue;
+      storage.set(relative.slice(name.length + 1), item.size);
+    }
+    folders.push({
+      name,
+      manifest,
+      hasStorage: storage.size > 0,
+      storage,
+    });
+  }
+  folders.sort((a, b) => b.name.localeCompare(a.name));
+  return folders;
+}
+
+function isResumable(folder, exportApi) {
+  if (exportApi.isCompleteSnapshot(folder.manifest)) return false;
+  return folder.manifest?.status === 'partial' || folder.hasStorage;
 }
 
 export async function runWeeklyBackup({
@@ -308,45 +333,113 @@ export async function runWeeklyBackup({
     fetchImpl: s3Fetch,
     redact,
   });
-  const folder = exportApi.backupFolderName(now);
+  const inspected = await inspectBackupFolders(s3, config.prefix, exportApi);
+  const resume = inspected.find((item) => isResumable(item, exportApi)) || null;
+  const folder = resume ? resume.name : exportApi.backupFolderName(now);
   const folderPrefix = joinKey(config.prefix, folder);
-  const existing = await s3.listObjects({ prefix: `${folderPrefix}/manifest.json` });
-  if (existing.some((item) => item.key === `${folderPrefix}/manifest.json`)) {
+  if (!resume && inspected.some((item) => item.name === folder && exportApi.isCompleteSnapshot(item.manifest))) {
     throw new Error(`Backup copy already exists: ${folder}`);
   }
   const previous = config.fullFileDownload
     ? null
-    : await newestPreviousManifest({ s3, prefix: config.prefix, folder, exportApi });
+    : inspected.find((item) => item.name !== folder && exportApi.isCompleteSnapshot(item.manifest));
   const previousFiles = previous ? previousFileIndex(previous.manifest) : new Map();
-  const uploaded = [];
+  const present = new Map(resume && !config.fullFileDownload ? resume.storage : []);
+  const storedFiles = [];
+  for (const [relativeFile, size] of present) {
+    const parts = relativeFile.split('/');
+    if (parts.length !== 3 || parts[0] !== 'storage') continue;
+    storedFiles.push({
+      bucketId: parts[1],
+      id: parts[2],
+      name: null,
+      mimeType: null,
+      size,
+      relativeFile,
+    });
+  }
+  const snapshotKeys = [];
   let reusedFiles = 0;
   let downloadedFiles = 0;
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'nevermore-offsite-'));
   let manifestUploaded = false;
-  const rollback = async () => {
-    if (uploaded.length === 0) return;
-    await s3.deleteObjects([...uploaded]);
+  const rememberFile = (event, size) => {
+    const record = {
+      bucketId: event.bucketId,
+      id: event.file.$id,
+      name: event.file.name ?? null,
+      mimeType: event.file.mimeType ?? null,
+      size,
+      relativeFile: event.relativeFile,
+    };
+    const existing = storedFiles.find((file) => file.relativeFile === event.relativeFile);
+    if (existing) Object.assign(existing, record);
+    else storedFiles.push(record);
+  };
+  const writePartialManifest = async () => {
+    if (storedFiles.length === 0 && present.size === 0) return;
+    const buckets = new Map();
+    for (const file of storedFiles) {
+      if (!buckets.has(file.bucketId)) buckets.set(file.bucketId, []);
+      buckets.get(file.bucketId).push({
+        id: file.id,
+        name: file.name,
+        size: file.size,
+        mimeType: file.mimeType,
+        file: file.relativeFile,
+      });
+    }
+    const body = {
+      format: exportApi.BACKUP_FORMAT,
+      version: 1,
+      status: 'partial',
+      createdAt: now.toISOString(),
+      readOnly: true,
+      storage: {
+        included: true,
+        fileCount: storedFiles.length,
+        buckets: [...buckets].map(([id, files]) => ({
+          id,
+          name: id,
+          fileCount: files.length,
+          files,
+        })),
+      },
+    };
+    await s3.putObject({
+      key: joinKey(folderPrefix, 'manifest.json'),
+      body: Buffer.from(`${JSON.stringify(body, null, 2)}\n`),
+      contentType: 'application/json',
+    });
   };
   try {
     const sink = async (event) => {
       assertWithinTimeout(startedAt, limit);
       const key = joinKey(folderPrefix, event.relativeFile);
+      const size = event.file.sizeOriginal ?? event.file.size;
       if (event.phase === 'before-download') {
+        if (!config.fullFileDownload && present.get(event.relativeFile) === size) {
+          reusedFiles += 1;
+          return { skipDownload: true, size };
+        }
         const prior = previousFiles.get(`${event.bucketId}/${event.file.$id}`);
-        const size = event.file.sizeOriginal ?? event.file.size;
-        if (!previous || !prior || prior.size !== size) return { skipDownload: false };
-        const sourceKey = joinKey(config.prefix, previous.folder, prior.relativeFile);
-        await s3.copyObject({ sourceKey, key });
-        uploaded.push(key);
-        reusedFiles += 1;
-        return { skipDownload: true, size };
+        if (!config.fullFileDownload && previous && prior && prior.size === size) {
+          const sourceKey = joinKey(config.prefix, previous.name, prior.relativeFile);
+          await s3.copyObject({ sourceKey, key });
+          present.set(event.relativeFile, size);
+          rememberFile(event, size);
+          reusedFiles += 1;
+          return { skipDownload: true, size };
+        }
+        return { skipDownload: false };
       }
       await s3.putObject({
         key,
         body: event.bytes,
         contentType: event.file.mimeType || 'application/octet-stream',
       });
-      uploaded.push(key);
+      present.set(event.relativeFile, event.bytes.length);
+      rememberFile(event, event.bytes.length);
       downloadedFiles += 1;
       return null;
     };
@@ -356,6 +449,7 @@ export async function runWeeklyBackup({
       withFiles: true,
       fetchImpl,
       now,
+      folderName: folder,
       stdout: () => {},
       storageFileSink: sink,
       onProgress: () => assertWithinTimeout(startedAt, limit),
@@ -370,6 +464,7 @@ export async function runWeeklyBackup({
     const manifestPath = path.join(result.copyDir, 'manifest.json');
     for (const file of files) {
       if (file === manifestPath) continue;
+      if (path.relative(result.copyDir, file).split(path.sep).join('/').startsWith('storage/')) continue;
       assertWithinTimeout(startedAt, limit);
       const relative = path.relative(result.copyDir, file).split(path.sep).join('/');
       const key = joinKey(folderPrefix, relative);
@@ -379,15 +474,19 @@ export async function runWeeklyBackup({
         body,
         contentType: relative.endsWith('.json') ? 'application/json' : 'application/octet-stream',
       });
-      uploaded.push(key);
+      snapshotKeys.push(key);
     }
     assertWithinTimeout(startedAt, limit);
+    const manifestBody = await fs.readFile(manifestPath);
+    const completeManifest = JSON.parse(manifestBody.toString('utf8'));
+    if (completeManifest.status !== 'complete') {
+      throw new Error('Refusing to publish a snapshot whose manifest is not complete.');
+    }
     await s3.putObject({
       key: joinKey(folderPrefix, 'manifest.json'),
-      body: await fs.readFile(manifestPath),
+      body: manifestBody,
       contentType: 'application/json',
     });
-    uploaded.push(joinKey(folderPrefix, 'manifest.json'));
     manifestUploaded = true;
     const pruned = await pruneOffsiteCopies({ s3, prefix: config.prefix, exportApi });
     const rowTotal = result.manifest.tables.reduce((sum, table) => sum + table.rowCount, 0);
@@ -405,11 +504,15 @@ export async function runWeeklyBackup({
   } catch (error) {
     if (!manifestUploaded) {
       try {
-        await rollback();
+        if (snapshotKeys.length > 0) await s3.deleteObjects(snapshotKeys);
+        await writePartialManifest();
       } catch (rollbackError) {
         const reason = redact(error instanceof Error ? error.message : 'Backup failed');
-        const extra = redact(rollbackError instanceof Error ? rollbackError.message : 'rollback failed');
-        throw new Error(`${reason}\nRollback of ${folder} failed: ${extra}`);
+        const extra = redact(rollbackError instanceof Error ? rollbackError.message : 'partial manifest failed');
+        throw new Error(`${reason}\nKeeping partial files in ${folder} failed: ${extra}`);
+      }
+      if (present.size > 0 && error instanceof Error) {
+        error.message = `Partial off-site copy ${folder} kept ${present.size} uploaded file(s) for the next run. ${redact(error.message)}`;
       }
     } else if (error instanceof Error) {
       error.message = `Off-site copy ${folder} was uploaded, then prune failed: ${redact(error.message)}`;

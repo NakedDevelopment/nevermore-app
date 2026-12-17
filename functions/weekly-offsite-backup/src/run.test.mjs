@@ -128,9 +128,15 @@ function createFakeS3({ failPut = false, failDelete = false } = {}) {
   return { fetchImpl, objects, copies, puts: () => puts };
 }
 
-function createAppwrite() {
+function createAppwrite({ files = null, failDownloadIds = [] } = {}) {
   const calls = [];
   const fileBytes = Buffer.from('audio-bytes');
+  const fileList = files || [{
+    $id: 'file1',
+    name: 'day1.mp3',
+    sizeOriginal: fileBytes.length,
+    mimeType: 'audio/mpeg',
+  }];
   async function fetchImpl(url, init) {
     calls.push({ method: init.method, url, headers: init.headers || {} });
     assert.equal(init.method, 'GET');
@@ -178,13 +184,22 @@ function createAppwrite() {
     if (pathname === '/v1/storage/buckets') {
       return json({ total: 1, buckets: [{ $id: 'audio', name: 'audio' }] });
     }
+    if (pathname.endsWith('/columns')) return json({ total: 0, columns: [] });
+    if (pathname.endsWith('/indexes')) return json({ total: 0, indexes: [] });
     if (pathname === '/v1/storage/buckets/audio/files') {
-      return json({
-        total: 1,
-        files: [{ $id: 'file1', name: 'day1.mp3', sizeOriginal: fileBytes.length, mimeType: 'audio/mpeg' }],
-      });
+      return json({ total: fileList.length, files: fileList });
     }
-    if (pathname === '/v1/storage/buckets/audio/files/file1/download') {
+    const download = pathname.match(/^\/v1\/storage\/buckets\/audio\/files\/([^/]+)\/download$/);
+    if (download) {
+      const fileId = decodeURIComponent(download[1]);
+      if (failDownloadIds.includes(fileId)) {
+        return {
+          ok: false,
+          status: 500,
+          async text() { return JSON.stringify({ message: `download failed ${fileId}` }); },
+          async arrayBuffer() { return Buffer.from(''); },
+        };
+      }
       return {
         ok: true,
         status: 200,
@@ -342,6 +357,8 @@ test('weekly run uploads one dated folder and reuses unchanged files', async () 
   assert.equal(manifest.tables.find((table) => table.id === 'user_profiles').rowCount, 1);
   assert.equal(manifest.tables.find((table) => table.id === 'invitations').rowCount, 0);
   assert.equal(manifest.authUsers.count, 1);
+  assert.equal(manifest.status, 'complete');
+  assert.equal(manifest.schema.file, 'schema.json');
   assert.equal(manifest.storage.fileCount, 1);
   assert.equal(manifest.passwordsIncluded, undefined);
   assert.equal(manifest.authUsers.passwordsIncluded, false);
@@ -419,6 +436,13 @@ test('off-site prune keeps 4 weekly and 6 monthly copies and leaves other keys',
     format: 'other-tool',
     createdAt: '2026-01-01T00:00:00.000Z',
   })));
+  const partialFolder = 'backup-20260720T120000Z';
+  fake.objects.set(folderKey(partialFolder, 'manifest.json'), Buffer.from(JSON.stringify({
+    format: exportApi.BACKUP_FORMAT,
+    status: 'partial',
+    createdAt: '2026-07-20T12:00:00.000Z',
+  })));
+  fake.objects.set(folderKey(partialFolder, 'storage/audio/file1'), Buffer.from('kept-file'));
   fake.objects.set('nevermore/notes/keep.txt', Buffer.from('keep'));
   fake.objects.set('other/keep.txt', Buffer.from('keep'));
   const client = createS3Client({
@@ -437,6 +461,9 @@ test('off-site prune keeps 4 weekly and 6 monthly copies and leaves other keys',
     'backup-20260615T120000Z',
     'backup-20260713T120000Z',
   ]);
+  assert.equal(result.kept.includes('backup-20260714T120000Z'), true);
+  assert.equal(result.deleted.includes(partialFolder), false);
+  assert.equal(fake.objects.get(folderKey(partialFolder, 'storage/audio/file1')).toString(), 'kept-file');
   assert.equal(fake.objects.has(folderKey('backup-20260101T000000Z', 'manifest.json')), true);
   assert.equal(fake.objects.get('nevermore/notes/keep.txt').toString(), 'keep');
   assert.equal(fake.objects.get('other/keep.txt').toString(), 'keep');
@@ -512,7 +539,60 @@ test('a missing required bucket rolls the partial copy back', async () => {
     }),
     /other-bucket/,
   );
-  assert.equal([...s3.objects.keys()].some((key) => key.includes('backup-20261216T030000Z')), false);
+  const folder = 'backup-20261216T030000Z';
+  assert.equal(s3.objects.has(folderKey(folder, 'storage/audio/file1')), true);
+  const manifest = JSON.parse(s3.objects.get(folderKey(folder, 'manifest.json')).toString('utf8'));
+  assert.equal(manifest.status, 'partial');
+  assert.equal([...s3.objects.keys()].some((key) => key.includes(`${folder}/tables/`)), false);
+  assert.equal([...s3.objects.keys()].some((key) => key.endsWith('/auth-users.json')), false);
+  assert.equal([...s3.objects.keys()].some((key) => key.endsWith('/schema.json')), false);
+});
+
+test('a timed-out file copy resumes and becomes one complete snapshot', async () => {
+  const fileBytes = Buffer.from('audio-bytes');
+  const files = [
+    { $id: 'file1', name: 'day1.mp3', sizeOriginal: fileBytes.length, mimeType: 'audio/mpeg' },
+    { $id: 'file2', name: 'day2.mp3', sizeOriginal: fileBytes.length, mimeType: 'audio/mpeg' },
+  ];
+  const firstAppwrite = createAppwrite({ files, failDownloadIds: ['file2'] });
+  const s3 = createFakeS3();
+  const folder = 'backup-20261216T020000Z';
+  await assert.rejects(
+    () => runWeeklyBackup({
+      env: ENV,
+      fetchImpl: firstAppwrite.fetchImpl,
+      s3Fetch: s3.fetchImpl,
+      now: new Date('2026-12-16T02:00:00.000Z'),
+    }),
+    /kept 1 uploaded file/,
+  );
+  assert.deepEqual(s3.objects.get(folderKey(folder, 'storage/audio/file1')), fileBytes);
+  assert.equal(s3.objects.has(folderKey(folder, 'storage/audio/file2')), false);
+  assert.equal(
+    JSON.parse(s3.objects.get(folderKey(folder, 'manifest.json')).toString('utf8')).status,
+    'partial',
+  );
+  assert.equal([...s3.objects.keys()].some((key) => key.includes(`${folder}/tables/`)), false);
+
+  const secondAppwrite = createAppwrite({ files });
+  const second = await runWeeklyBackup({
+    env: ENV,
+    fetchImpl: secondAppwrite.fetchImpl,
+    s3Fetch: s3.fetchImpl,
+    now: new Date('2026-12-23T02:00:00.000Z'),
+  });
+  assert.equal(second.folder, folder);
+  assert.equal(second.reusedFiles, 1);
+  assert.equal(second.downloadedFiles, 1);
+  assert.equal(secondAppwrite.calls.some((call) => call.url.includes('/files/file1/download')), false);
+  assert.equal(secondAppwrite.calls.some((call) => call.url.includes('/files/file2/download')), true);
+  const manifest = JSON.parse(s3.objects.get(folderKey(folder, 'manifest.json')).toString('utf8'));
+  assert.equal(manifest.status, 'complete');
+  assert.equal(manifest.storage.fileCount, 2);
+  assert.equal(s3.objects.has(folderKey(folder, 'tables/user_profiles.json')), true);
+  assert.equal(s3.objects.has(folderKey(folder, 'schema.json')), true);
+  assert.deepEqual(s3.objects.get(folderKey(folder, 'storage/audio/file1')), fileBytes);
+  assert.deepEqual(s3.objects.get(folderKey(folder, 'storage/audio/file2')), fileBytes);
 });
 
 test('the runbook describes the weekly off-site copy and the restore steps', () => {
