@@ -81,6 +81,7 @@ describe('notification opt-in screen wiring', () => {
 
     assert.match(enable, /finishNotificationPrompt/);
     assert.match(enable, /syncDailyPushScheduleFromState/);
+    assert.equal(enable.includes('scheduleNotificationAsync'), false);
     assert.match(enable, /finishToHome\(\)/);
     assert.equal(notNow.includes('syncDailyPushScheduleFromState'), false);
     assert.match(notNow, /cancelScheduledDailyPushes/);

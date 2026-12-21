@@ -44,8 +44,9 @@ describe('OneSignal registration vs local permission', () => {
       path.join(root, 'src/services/dailyPushScheduler.service.ts'),
       'utf8'
     );
-    assert.match(scheduler, /setNotificationChannelAsync\('daily-nudge'/);
-    assert.match(scheduler, /scheduleNotificationAsync/);
+    assert.equal(scheduler.includes('scheduleNotificationAsync'), false);
+    assert.match(scheduler, /cancelAllScheduledNotificationsAsync/);
+    assert.match(scheduler, /setScheduledNotificationIds\(\[\]\)/);
   });
 
   it('still schedules locally when OneSignal throws or the App ID is missing', async () => {

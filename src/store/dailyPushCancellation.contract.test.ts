@@ -45,10 +45,10 @@ describe('daily push cancellation on account end', () => {
     assert.match(deleteAccount, /resetPushNotificationState\(\)/);
   });
 
-  it('clears every scheduled local notification and ends the sequence at day 41', () => {
+  it('clears every scheduled local notification and does not queue a new one', () => {
     assert.match(scheduler, /cancelAllScheduledNotificationsAsync/);
-    assert.match(scheduler, /setNextMessageDay\(41\)/);
-    assert.match(scheduler, /nextDay > DAILY_PUSH_COUNT/);
-    assert.match(scheduler, /getDailyPushDeliveryTime\(\)/);
+    assert.match(scheduler, /setScheduledNotificationIds\(\[\]\)/);
+    assert.equal(scheduler.includes('scheduleNotificationAsync'), false);
+    assert.equal(scheduler.includes('getDailyPushDeliveryTime'), false);
   });
 });
