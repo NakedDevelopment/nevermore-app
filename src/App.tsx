@@ -83,7 +83,7 @@ function AppContent() {
     };
 
     if (cinzelFontsLoaded && robotoFontsLoaded && assetsLoaded) {
-      initAuth();
+      const authReady = initAuth();
       iapService.setSubscriptionUpdater((value: boolean) => {
         const session = useAuthStore.getState();
         if (!session.isAuthenticated || !session.user?.$id) return;
@@ -92,7 +92,8 @@ function AppContent() {
       iapService.init().then(() => {
         useSubscriptionStore.getState().checkSubscription();
       });
-      initOneSignal().then(() => syncDailyPushScheduleFromState());
+      // After auth bind so a signed-in rehydrate cannot restore cleared ids.
+      initOneSignal().then(() => authReady.then(() => syncDailyPushScheduleFromState()));
     }
   }, [cinzelFontsLoaded, robotoFontsLoaded, assetsLoaded, checkAuth]);
 

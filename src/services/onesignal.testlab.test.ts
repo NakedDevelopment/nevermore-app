@@ -131,7 +131,7 @@ describe('OneSignal lab skip and QA tag wiring', () => {
     assert.match(permissionFn, /OneSignal\.Notifications\.requestPermission\(true\)/);
     assert.match(permissionFn, /if \(!initialized\) return/);
 
-    assert.match(app, /initOneSignal\(\)\.then\(\(\) => syncDailyPushScheduleFromState\(\)\)/);
+    assert.match(app, /initOneSignal\(\)\.then\(\(\) => authReady\.then\(\(\) => syncDailyPushScheduleFromState\(\)\)\)/);
     assert.match(app, /identifyOneSignalUser\(user\.\$id, user\.email\)/);
     assert.match(auth, /identifyOneSignalUser\(userId, email\)/);
     assert.match(auth, /await logoutOneSignal\(\)/);
