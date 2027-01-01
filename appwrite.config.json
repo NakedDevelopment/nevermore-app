@@ -100,6 +100,130 @@
                 { "key": "BACKUP_TARGET_FORCE_PATH_STYLE" },
                 { "key": "BACKUP_FULL_FILE_DOWNLOAD" }
             ]
+        },
+        {
+            "$id": "submit-quiz-lead",
+            "name": "submit-quiz-lead",
+            "runtime": "node-22",
+            "entrypoint": "src/main.js",
+            "commands": "npm install",
+            "path": "functions/submit-quiz-lead",
+            "execute": ["any"],
+            "enabled": true,
+            "logging": true,
+            "timeout": 15,
+            "scopes": [
+                "rows.write"
+            ],
+            "variables": [
+                { "key": "APPWRITE_API_KEY" },
+                { "key": "APPWRITE_ENDPOINT" },
+                { "key": "APPWRITE_PROJECT_ID" },
+                { "key": "APPWRITE_DATABASE_ID" },
+                { "key": "APPWRITE_QUIZ_LEADS_COLLECTION_ID" },
+                { "key": "QUIZ_LEAD_ALLOWED_ORIGINS" }
+            ]
+        }
+    ],
+    "tablesDB": [
+        {
+            "$id": "6912007500389741ee0f",
+            "name": "Nevermore",
+            "enabled": true
+        }
+    ],
+    "tables": [
+        {
+            "$id": "quiz_leads",
+            "databaseId": "6912007500389741ee0f",
+            "name": "quiz_leads",
+            "enabled": true,
+            "rowSecurity": false,
+            "$permissions": [],
+            "columns": [
+                {
+                    "key": "email",
+                    "type": "string",
+                    "format": "email",
+                    "required": true,
+                    "array": false
+                },
+                {
+                    "key": "phone",
+                    "type": "varchar",
+                    "size": 40,
+                    "required": false,
+                    "array": false
+                },
+                {
+                    "key": "score",
+                    "type": "double",
+                    "required": false,
+                    "array": false
+                },
+                {
+                    "key": "result",
+                    "type": "varchar",
+                    "size": 500,
+                    "required": false,
+                    "array": false
+                },
+                {
+                    "key": "pov",
+                    "type": "varchar",
+                    "size": 200,
+                    "required": false,
+                    "array": false
+                },
+                {
+                    "key": "utm_source",
+                    "type": "varchar",
+                    "size": 200,
+                    "required": false,
+                    "array": false
+                },
+                {
+                    "key": "utm_medium",
+                    "type": "varchar",
+                    "size": 200,
+                    "required": false,
+                    "array": false
+                },
+                {
+                    "key": "utm_campaign",
+                    "type": "varchar",
+                    "size": 200,
+                    "required": false,
+                    "array": false
+                },
+                {
+                    "key": "fbclid",
+                    "type": "varchar",
+                    "size": 500,
+                    "required": false,
+                    "array": false
+                },
+                {
+                    "key": "created_at",
+                    "type": "datetime",
+                    "required": true,
+                    "array": false
+                }
+            ],
+            "indexes": [
+                {
+                    "key": "email",
+                    "type": "key",
+                    "columns": ["email"],
+                    "orders": ["ASC"]
+                },
+                {
+                    "key": "created_at",
+                    "type": "key",
+                    "columns": ["created_at"],
+                    "orders": ["ASC"]
+                }
+            ]
         }
     ]
 }
